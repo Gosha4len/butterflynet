@@ -5,6 +5,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"strings"
 	"time"
@@ -107,7 +108,7 @@ type doctorMsg struct {
 	logs   string
 }
 
-const introFrames = 30
+const introFrames = 42
 
 func New(o Options) Model {
 	l, _ := config.Detect()
@@ -518,6 +519,8 @@ var (
 	stCode  = lipgloss.NewStyle().Foreground(cCode)
 	stLink  = lipgloss.NewStyle().Foreground(cLink).Underline(true)
 	stBox   = lipgloss.NewStyle().Padding(1, 3)
+	stEdge  = lipgloss.NewStyle().Foreground(cAccent)
+	stName  = lipgloss.NewStyle().Foreground(lipgloss.Color("#0B1F1C")).Background(cAccent).Bold(true)
 )
 
 var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -572,46 +575,160 @@ func (m Model) header() string {
 var codeWords = []string{"[youtube]", "[instagram]", "[soundcloud]", "[pinterest]", "format=137+140", "1080p", "720p", "avc1", "opus", "m4a",
 	"320k", "frag", "merge", "ffmpeg", "mp4", "-x", "--audio-quality", "dash", "hls", "itag=251", "id3v2", "cover", "eta", "MiB/s", "[tiktok]", "[yandexmusic]", "[vk]", "[twitch]", "[twitter]"}
 
+// The intro: wings made of what a downloader prints. Outside the wings the screen is empty,
+// inside them the "code" keeps running, the edge is brighter. The wings open from the body,
+// then the name is typed in the middle.
 func (m Model) viewIntro() string {
-	lines := m.h - 2
-	if lines < 6 {
-		lines = 6
+	rows := m.h - 2
+	if rows < 6 {
+		rows = 6
 	}
-	r := rand.New(rand.NewPCG(uint64(m.frame/2), 11))
-	var b strings.Builder
 	name := "GHM Net"
-	shown := m.frame * len(name) / (introFrames - 10)
+	const grow = 14 // frames for the wings to open
+	shown := 0
+	if m.frame > grow {
+		shown = (m.frame - grow) * len(name) / (introFrames - grow - 6)
+	}
 	if shown > len(name) {
 		shown = len(name)
 	}
-	mid := lines / 2
-	for i := 0; i < lines; i++ {
-		switch i {
-		case mid:
-			title := stTitle.Render(name[:shown])
-			if shown < len(name) && m.frame%2 == 0 {
-				title += stTitle.Render("▌")
-			}
-			b.WriteString(lipgloss.PlaceHorizontal(m.w, lipgloss.Center, title))
-		case mid + 1:
-			if shown == len(name) {
-				b.WriteString(lipgloss.PlaceHorizontal(m.w, lipgloss.Center, stDim.Render(m.s("кидаешь ссылку, получаешь файл", "send a link, get the file"))))
-			}
-		default:
-			var l strings.Builder
-			for l.Len() < m.w-12 {
-				fmt.Fprintf(&l, "%s %d%% ", codeWords[r.IntN(len(codeWords))], r.IntN(100))
-			}
-			s := l.String()
-			if len(s) > m.w-2 && m.w > 4 {
-				s = s[:m.w-2]
-			}
-			b.WriteString(stCode.Render(s))
+	// the box for the wings: a terminal cell is about twice as tall as wide
+	bh := rows
+	bw := int(float64(bh) * 2 * 1.35)
+	if bw > m.w-2 {
+		bw = m.w - 2
+		bh = int(float64(bw) / 2.7)
+	}
+	if bh < 9 || bw < 28 { // too small for the wings: just the name
+		var b strings.Builder
+		for i := 0; i < rows/2; i++ {
+			b.WriteByte('\n')
 		}
+		b.WriteString(lipgloss.PlaceHorizontal(m.w, lipgloss.Center, stTitle.Render(name[:shown])))
+		return b.String()
+	}
+	open := float64(m.frame) / grow
+	if open > 1 {
+		open = 1
+	}
+	top := (rows - bh) / 2
+	left := (m.w - bw) / 2
+	mid := top + bh/2
+	r := rand.New(rand.NewPCG(uint64(m.frame/2), 11))
+	var b strings.Builder
+	for y := 0; y < rows; y++ {
+		var line strings.Builder
+		// a fresh run of downloader words for this row
+		var code strings.Builder
+		for code.Len() < bw+16 {
+			fmt.Fprintf(&code, "%s %d%% ", codeWords[r.IntN(len(codeWords))], r.IntN(100))
+		}
+		src := []rune(code.String())
+		// the name and the tagline lie over the body, the wings stay on both sides
+		var label []rune
+		switch {
+		case y == mid && shown > 0:
+			t := " " + name[:shown]
+			if shown < len(name) && m.frame%2 == 0 {
+				t += "▌"
+			}
+			label = []rune(t + " ")
+		case y == mid+1 && shown == len(name):
+			label = []rune(" " + m.s("кидаешь ссылку, получаешь файл", "send a link, get the file") + " ")
+		}
+		lstart := (bw - len(label)) / 2
+		line.WriteString(strings.Repeat(" ", max(left, 0)))
+		var run []rune
+		runStyle := -1 // 0 space, 1 code, 2 edge, 3 name
+		flush := func() {
+			switch runStyle {
+			case 1:
+				line.WriteString(stCode.Render(string(run)))
+			case 2:
+				line.WriteString(stEdge.Render(string(run)))
+			case 3:
+				line.WriteString(stName.Render(string(run)))
+			default:
+				line.WriteString(string(run))
+			}
+			run = run[:0]
+		}
+		for x := 0; x < bw; x++ {
+			in := wingAt(x, y-top, bw, bh, open)
+			st := 0
+			if in {
+				st = 1
+				if !wingAt(x-1, y-top, bw, bh, open) || !wingAt(x+1, y-top, bw, bh, open) ||
+					!wingAt(x, y-top-1, bw, bh, open) || !wingAt(x, y-top+1, bw, bh, open) {
+					st = 2
+				}
+			}
+			ch := ' '
+			if st > 0 {
+				ch = src[x%len(src)]
+				if ch == ' ' && st == 2 {
+					ch = '·'
+				}
+			}
+			if label != nil && x >= lstart && x < lstart+len(label) {
+				st, ch = 3, label[x-lstart]
+			}
+			if st != runStyle {
+				flush()
+				runStyle = st
+			}
+			run = append(run, ch)
+		}
+		flush()
+		b.WriteString(line.String())
 		b.WriteByte('\n')
 	}
 	b.WriteString(stDim.Render(m.s("любая клавиша - пропустить", "any key - skip")))
 	return b.String()
+}
+
+// wingAt says whether cell (x, y) of a w×h box is part of the wings or the body.
+// open (0..1) scales the wings out from the body while they open.
+func wingAt(x, y, w, h int, open float64) bool {
+	if x < 0 || y < 0 || x >= w || y >= h {
+		return false
+	}
+	// to -1..1, y up; cells are tall, so x is measured in half-widths of the box
+	u := (float64(x)+0.5)/float64(w)*2 - 1
+	v := 1 - (float64(y)+0.5)/float64(h)*2
+	au := math.Abs(u)
+	// body and head
+	if au < 0.035 && v > -0.7 && v < 0.55 {
+		return true
+	}
+	if open <= 0 {
+		return false
+	}
+	// antennae: two thin curves from the head
+	if v > 0.55 && v < 0.98 {
+		t := (v - 0.55) / 0.43
+		ax := 0.04 + 0.22*t*t
+		if math.Abs(au-ax) < 0.022 {
+			return true
+		}
+	}
+	if au < 0.075 { // a thin gap between the body and the wings
+		return false
+	}
+	s := 0.35 + 0.65*open
+	uu, vv := au/s, v/s
+	return ellipse(uu, vv, 0.47, 0.30, 0.46, 0.62, 0.45) || // upper wing
+		ellipse(uu, vv, 0.33, -0.43, 0.30, 0.44, -0.55) || // lower wing
+		ellipse(uu, vv, 0.78, 0.62, 0.17, 0.26, 0.9) // upper wing tip
+}
+
+// ellipse: point inside an ellipse centred at (cx, cy) with radii (rx, ry), turned by a (radians).
+func ellipse(u, v, cx, cy, rx, ry, a float64) bool {
+	du, dv := u-cx, v-cy
+	c, sn := math.Cos(a), math.Sin(a)
+	x := du*c + dv*sn
+	y := -du*sn + dv*c
+	return (x*x)/(rx*rx)+(y*y)/(ry*ry) <= 1
 }
 
 func (m Model) item(sel bool, text, detail string) string {
