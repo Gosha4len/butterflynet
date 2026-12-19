@@ -1,4 +1,6 @@
-# GHM Net
+# butterflyNET
+
+от GHM (Gosha Help Me)
 
 Свой Telegram-бот, который качает по ссылке: YouTube, Instagram (рилсы, посты, карусели), TikTok, VK Видео, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify, Apple Music, Deezer, Шазам и Яндекс Музыка. Бот работает на твоём компьютере, а кто им пользуется, решаешь ты.
 

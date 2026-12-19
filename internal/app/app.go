@@ -59,7 +59,7 @@ type Plan struct {
 
 func Layout() (config.Layout, error) { return config.Detect() }
 
-// Installed says whether GHM Net is already set up here.
+// Installed says whether butterflyNET is already set up here.
 func Installed(l config.Layout) bool {
 	_, err := os.Stat(l.SettingsFile())
 	return err == nil || service.Installed()
@@ -157,7 +157,7 @@ func toolProgress(r *runner, idx map[string]int) tools.Progress {
 func InstallSteps(update bool) []Step {
 	s := []Step{
 		{ID: "prepare", RU: "Папки и пользователь для бота", EN: "Folders and a user for the bot"},
-		{ID: "self", RU: "Программа GHM Net", EN: "The GHM Net program"},
+		{ID: "self", RU: "Программа butterflyNET", EN: "The butterflyNET program"},
 		{ID: "yt-dlp", RU: "yt-dlp (скачивает с сайтов)", EN: "yt-dlp (downloads from sites)"},
 		{ID: "deno", RU: "deno (нужен yt-dlp для YouTube)", EN: "deno (yt-dlp needs it for YouTube)"},
 		{ID: "ffmpeg", RU: "ffmpeg (склеивает видео и звук, делает MP3)", EN: "ffmpeg (joins video and audio, makes MP3)"},
@@ -285,7 +285,7 @@ func RemoveSteps() []Step {
 	}
 }
 
-// Remove takes GHM Net off this computer. The Telegram bot itself stays in @BotFather.
+// Remove takes butterflyNET off this computer. The Telegram bot itself stays in @BotFather.
 func Remove(l config.Layout, emit func(Event)) error {
 	r := &runner{steps: RemoveSteps(), emit: emit}
 	if err := r.do(0, service.Remove); err != nil {
@@ -318,7 +318,7 @@ type Check struct {
 func Doctor(ctx context.Context, l config.Layout) ([]Check, string) {
 	var out []Check
 	add := func(ru, en string, ok bool, note string) { out = append(out, Check{ru, en, ok, note}) }
-	add("Версия GHM Net", "GHM Net version", true, Version+" · "+runtime.GOOS+"/"+runtime.GOARCH)
+	add("Версия butterflyNET", "butterflyNET version", true, Version+" · "+runtime.GOOS+"/"+runtime.GOARCH)
 	add("Автозапуск", "Autostart", service.Installed(), "")
 	add("Бот работает", "The bot is running", service.Running(), "")
 	st := tools.Load(l)

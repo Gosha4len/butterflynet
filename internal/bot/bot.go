@@ -1,4 +1,4 @@
-// Package bot is the GHM Net Telegram bot: send a link, pick the quality with a button, get the file.
+// Package bot is the butterflyNET Telegram bot: send a link, pick the quality with a button, get the file.
 //
 // Only the standard library and the official yt-dlp, deno and ffmpeg programs.
 // The bot answers only its owner and the people the owner allowed; it ignores everyone else.
@@ -145,7 +145,7 @@ func Run(ctx context.Context, l config.Layout) error {
 		pending: map[string]pending{}, settings: s, wait: map[int64]string{}}
 	b.setCommands(ctx)
 	go b.autoUpdate(ctx)
-	log.Printf("GHM Net started: access %s, %d in the list, limit %d MB, yt-dlp %s", s.Access, len(s.People), cfg.Limit>>20, cfg.YtDlp)
+	log.Printf("butterflyNET started: access %s, %d in the list, limit %d MB, yt-dlp %s", s.Access, len(s.People), cfg.Limit>>20, cfg.YtDlp)
 	b.run(ctx)
 	log.Print("stopped")
 	return nil

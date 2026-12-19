@@ -1,4 +1,4 @@
-// GHM Net: your own Telegram bot that downloads by link, running on your computer.
+// butterflyNET: your own Telegram bot that downloads by link, running on your computer.
 //
 //	ghmnet                 the installer (menu: install, update, change token, diagnostics, remove)
 //	ghmnet --lang en       the installer in English without asking
@@ -32,7 +32,7 @@ func main() {
 		case "run":
 			os.Exit(runBot(args[1:]))
 		case "version", "--version", "-v":
-			fmt.Println("GHM Net", app.Version, runtime.GOOS+"/"+runtime.GOARCH)
+			fmt.Println("butterflyNET", app.Version, runtime.GOOS+"/"+runtime.GOARCH)
 			return
 		case "help", "--help", "-h":
 			fmt.Println("ghmnet [--lang ru|en] [--no-anim]   installer\nghmnet run                          the bot (started by the system)\nghmnet version")

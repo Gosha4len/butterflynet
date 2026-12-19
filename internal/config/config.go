@@ -1,4 +1,4 @@
-// Package config: where GHM Net keeps its files on each system, and the bot settings.
+// Package config: where butterflyNET keeps its files on each system, and the bot settings.
 //
 // Layouts:
 //

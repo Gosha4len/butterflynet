@@ -1,5 +1,5 @@
 #!/bin/sh
-# GHM Net installer for Linux and macOS.
+# butterflyNET installer for Linux and macOS.
 # Downloads the ghmnet program for this computer from the latest GitHub release,
 # checks it against SHA256SUMS from the same release and starts it.
 # Read it before running: it does nothing else.
@@ -23,7 +23,7 @@ file="ghmnet-$os-$arch"
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT INT TERM
 
-echo "GHM Net: downloading $file"
+echo "butterflyNET: downloading $file"
 curl -fsSL --proto '=https' -o "$dir/$file" "$BASE/$file"
 curl -fsSL --proto '=https' -o "$dir/SHA256SUMS" "$BASE/SHA256SUMS"
 

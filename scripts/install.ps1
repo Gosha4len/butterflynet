@@ -1,4 +1,4 @@
-# GHM Net installer for Windows. Run in PowerShell as administrator.
+# butterflyNET installer for Windows. Run in PowerShell as administrator.
 # Downloads ghmnet for this computer from the latest GitHub release,
 # checks it against SHA256SUMS from the same release and starts it.
 $ErrorActionPreference = 'Stop'
@@ -13,7 +13,7 @@ $file = "ghmnet-windows-$arch.exe"
 $dir = Join-Path $env:TEMP ("ghmnet-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $dir | Out-Null
 try {
-  Write-Host "GHM Net: downloading $file"
+  Write-Host "butterflyNET: downloading $file"
   $ProgressPreference = 'SilentlyContinue'
   Invoke-WebRequest -UseBasicParsing -Uri "$base/$file" -OutFile "$dir\$file"
   Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile "$dir\SHA256SUMS"

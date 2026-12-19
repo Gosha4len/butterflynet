@@ -131,7 +131,7 @@ func nameservers() []string {
 func Unit(l config.Layout) string {
 	allow := append([]string{"localhost"}, nameservers()...)
 	return `[Unit]
-Description=GHM Net - Telegram downloader bot
+Description=butterflyNET - Telegram downloader bot
 After=network-online.target
 Wants=network-online.target
 

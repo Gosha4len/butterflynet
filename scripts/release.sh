@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds every GHM Net program and SHA256SUMS into dist/ for a GitHub release.
+# Builds every butterflyNET program and SHA256SUMS into dist/ for a GitHub release.
 #   scripts/release.sh v1.0.0 github-user
 set -euo pipefail
 ver="${1:?version, like v1.0.0}"

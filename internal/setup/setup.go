@@ -82,7 +82,7 @@ func WaitForStart(ctx context.Context, token string) (*Person, error) {
 		if err != nil {
 			var ae *bot.APIError
 			if errors.As(err, &ae) && ae.Code == 409 {
-				return nil, errors.New("this bot is already running somewhere else (another copy of GHM Net or another program uses the same token). Stop it, or make a new token in @BotFather")
+				return nil, errors.New("this bot is already running somewhere else (another copy of butterflyNET or another program uses the same token). Stop it, or make a new token in @BotFather")
 			}
 			select {
 			case <-ctx.Done():

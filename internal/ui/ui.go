@@ -56,7 +56,7 @@ var menuItems = []item{
 	{"update", "Обновить", "Update", "свежие yt-dlp, deno, ffmpeg и эта программа, настройки остаются", "fresh yt-dlp, deno, ffmpeg and this program, settings stay"},
 	{"token", "Сменить токен", "Change the token", "если токен попал не туда или бот новый", "if the token leaked or the bot is new"},
 	{"doctor", "Диагностика", "Diagnostics", "посмотреть, что не так, ничего не меняя", "see what is wrong, changing nothing"},
-	{"remove", "Удалить", "Remove", "убрать GHM Net с этого компьютера", "take GHM Net off this computer"},
+	{"remove", "Удалить", "Remove", "убрать butterflyNET с этого компьютера", "take butterflyNET off this computer"},
 }
 
 type Model struct {
@@ -438,7 +438,7 @@ func (m Model) choose(id string) (tea.Model, tea.Cmd) {
 			service.Stop() // the running bot would take the /start meant for the installer
 		}
 		if (id == "update" || id == "token") && !app.Installed(m.layout) {
-			return checkedMsg{fmt.Errorf("%s", m.s("GHM Net здесь ещё не установлен, выбери «Установить».", "GHM Net is not installed here yet, choose Install."))}
+			return checkedMsg{fmt.Errorf("%s", m.s("butterflyNET здесь ещё не установлен, выбери «Установить».", "butterflyNET is not installed here yet, choose Install."))}
 		}
 		return checkedMsg{app.CheckNet(context.Background())}
 	}
@@ -568,139 +568,52 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) header() string {
-	return stTitle.Render("GHM Net") + stDim.Render("  "+app.Version)
+	return stTitle.Render("butterflyNET") + stDim.Render("  "+app.Version)
 }
 
 // The intro: lines of what a downloader prints run across the screen while the name is typed in the middle.
 var codeWords = []string{"[youtube]", "[instagram]", "[soundcloud]", "[pinterest]", "format=137+140", "1080p", "720p", "avc1", "opus", "m4a",
 	"320k", "frag", "merge", "ffmpeg", "mp4", "-x", "--audio-quality", "dash", "hls", "itag=251", "id3v2", "cover", "eta", "MiB/s", "[tiktok]", "[yandexmusic]", "[vk]", "[twitch]", "[twitter]"}
 
-// The intro: a winged insect that flaps; inside the wings runs what a downloader prints,
-// pollen drifts off the wings, the colours go from ice cyan at the body to magenta at the edge.
-// Everything is a pure function of the frame number, so the picture is the same on every run.
+// The intro has three parts, like a game shows its makers first:
+//  1. the studio: "GHM" opens up into "Gosha Help Me", with "представляет" under it;
+//  2. the wings open and beat twice; inside them runs what a downloader prints;
+//  3. the wings break into pollen, part of it flies to the centre and becomes "butterflyNET".
+//
+// Every frame is a pure function of the frame number, so the picture is the same on every run.
 func (m Model) viewIntro() string {
+	g := m.introGeom()
+	var cells []icell
 	f := m.frame
-	t := float64(f) * introStep.Seconds()
-	fade := 1.0
-	if f < introFade {
-		fade = float64(f) / introFade
-	} else if left := introFrames - f; left < introFade {
-		fade = math.Max(0, float64(left)/introFade)
+	switch {
+	case g.uy < 7: // too small for the picture: just the name
+		cells = m.nameCells(g, func(int) float64 { return 1 }, -1)
+	case f < studioEnd:
+		cells = m.studioCells(g, float64(f)/fps)
+	case f < wingsEnd:
+		cells = m.wingCells(g, f-studioEnd)
+	case f < finaleEnd:
+		cells = m.finaleCells(g, float64(f-wingsEnd)/fps)
+	default:
+		h := float64(f-finaleEnd) / fps
+		nc := m.nameCells(g, func(int) float64 { return 1 }, -1)
+		first, last := nc[0].x, nc[len(nc)-1].x
+		sweep := first - 4 + (last-first+8)*easeInOut(h/1.1)
+		cells = append(m.nameCells(g, func(int) float64 { return 1 }, sweep), m.tagCells(g, 1)...)
 	}
-	// The picture spans y from -0.85 (antenna tips) to 0.72 (lower wings) and x from -1.05 to 1.05.
-	// A text cell is about twice as tall as wide, so one unit across takes 2.47 times more cells.
-	const span, up = 1.45, 0.82 // picture height in units, and how far the antenna tips reach up
-	ph := m.h - 4
-	uy := float64(ph) / span
-	ux := uy * 2.47
-	if 2.15*ux > float64(m.w) {
-		ux = float64(m.w) / 2.15
-		uy = ux / 2.47
-	}
-	pw := m.w
-	var b strings.Builder
-	if uy < 7 { // too small for the picture: just the name
-		b.WriteString(strings.Repeat("\n", max(m.h/2-1, 0)))
-		b.WriteString(lipgloss.PlaceHorizontal(m.w, lipgloss.Center, stTitle.Render("GHM Net")))
-		return b.String()
-	}
-	top := (float64(ph) - span*uy) / 2 // the rows left over go above and below
-
-	// wings open during the first half second, then flap; the body bobs against the beat
-	wave := math.Sin(t * 1.7 * math.Pi)
-	scale := math.Max(0.18, math.Cos(wave*1.05))
-	if open := t / 0.5; open < 1 {
-		scale *= 0.15 + 0.85*open
-	}
-	hover := -wave * 0.06
-
-	pollen := introPollen(f, pw, ph, ux, uy, top, hover)
-	for y := 0; y < ph; y++ {
-		src := introCode(y, f)
-		last := ""
-		put := func(c rgb, ch rune) {
-			if e := c.dim(fade).esc(); e != last {
-				b.WriteString(e)
-				last = e
-			}
-			b.WriteRune(ch)
-		}
-		for x := 0; x < pw; x++ {
-			nx := (float64(x) - float64(pw/2)) / ux // the body sits in one column
-			ny := (float64(y)+0.5-top)/uy - up - hover
-			ax := math.Abs(nx)
-			// antennae grow from the head above the wings and curve out, with knobs
-			if ny < -0.45 && ny > -0.8 {
-				k := (-ny - 0.45) / 0.35
-				tx := math.Round((0.03 + 0.2*math.Pow(k, 1.5)) * ux) // exactly one cell per row
-				if dx := float64(x - pw/2); math.Abs(dx) == tx && tx > 0 {
-					ch := '╲'
-					if nx > 0 {
-						ch = '╱'
-					}
-					if ny < -0.72 {
-						ch = '°'
-					}
-					put(colCore, ch)
-					continue
-				}
-			}
-			// body: head, thorax, tail
-			if x == pw/2 && ny >= -0.47 && ny <= 0.42 {
-				ch := '┃'
-				switch {
-				case ny < -0.33:
-					ch = '◆'
-				case ny > 0.34:
-					ch = '▼'
-				}
-				put(colCore, ch)
-				continue
-			}
-			if in, edge, vein := wingShape(ax/scale, ny); in {
-				glow := 0.5 + 0.5*math.Sin(t*6-edge*4.5+cellPhase(x, y))
-				switch {
-				case edge > 0.89:
-					put(mix(colMid, colEdge, 0.7+0.3*glow), edgeRunes[(x+y+int(t*10))%len(edgeRunes)])
-				case vein:
-					put(mix(colCore, colVein, glow), veinRunes[(x+y)%len(veinRunes)])
-				default:
-					// darker while the wing is folded: it turns away from us
-					put(mix(colCore, colMid, edge).dim(0.5+0.5*scale), src[x%len(src)])
-				}
-				continue
-			}
-			if life, ok := pollen[[2]int{x, y}]; ok {
-				put(colSpark.dim(life), sparkRunes[(x*7+y)%len(sparkRunes)])
-				continue
-			}
-			if last != "" {
-				b.WriteString("\x1b[0m")
-				last = ""
-			}
-			b.WriteByte(' ')
-		}
-		b.WriteString("\x1b[0m\n")
-	}
-	center := func(text string, c rgb, bold bool) {
-		pad := (m.w - lipgloss.Width(text)) / 2
-		b.WriteString(strings.Repeat(" ", max(pad, 0)))
-		if bold {
-			b.WriteString("\x1b[1m")
-		}
-		b.WriteString(c.dim(fade).esc() + text + "\x1b[0m\n")
-	}
-	b.WriteByte('\n')
-	center("G H M   N E T", colCore, true)
-	center(m.s("кидаешь ссылку, получаешь файл", "send a link, get the file"), colSpark.dim(0.85), false)
-	b.WriteString(stDim.Render(m.s("любая клавиша - пропустить", "any key - skip")))
-	return b.String()
+	return g.render(cells) + stDim.Render(m.s("любая клавиша - пропустить", "any key - skip"))
 }
 
 const (
-	introStep   = 33 * time.Millisecond // 30 frames a second while the intro runs
-	introFrames = 100                   // about 3.3 seconds
-	introFade   = 12
+	fps         = 30.0
+	introStep   = 33 * time.Millisecond
+	studioEnd   = 60             // 2 s
+	wingsEnd    = studioEnd + 56 // open in 0.45 s, two beats of 0.6 s, a short rest
+	finaleEnd   = wingsEnd + 72  // 2.4 s
+	introFrames = finaleEnd + 36 // the name stays a moment, a light runs over it
+	beatOpen    = 0.45
+	beatLen     = 0.6
+	productName = "butterflyNET"
 )
 
 var (
@@ -708,17 +621,352 @@ var (
 	veinRunes  = []rune{'─', '·', ':', '∙'}
 	sparkRunes = []rune{'✦', '✧', '⋆', '·', '°'}
 
-	colCore  = rgb{110, 235, 255} // ice cyan: body, centre, the name
+	colCore  = rgb{110, 235, 255} // ice cyan: body, centre, "butterfly"
 	colMid   = rgb{140, 110, 255} // indigo
-	colEdge  = rgb{235, 110, 255} // magenta edge
+	colEdge  = rgb{235, 110, 255} // magenta: the wing edge and "NET"
 	colVein  = rgb{200, 240, 255}
 	colSpark = rgb{190, 160, 255}
+	colWhite = rgb{245, 250, 255}
+	colGrey  = rgb{150, 145, 175}
 )
+
+// icell is one character of the intro at a (possibly fractional) place.
+type icell struct {
+	x, y float64
+	ch   rune
+	c    rgb
+	bold bool
+	top  bool // drawn over everything else
+}
+
+// introGeom: the picture spans y from -0.82 (antenna tips) to 0.63 (lower wings) and x from -1.05 to 1.05.
+// A text cell is about twice as tall as wide, so one unit across takes 2.47 times more cells.
+type introGeom struct {
+	w, h        int // the drawing area: the whole window minus the hint line
+	ux, uy, top float64
+	cx, row     int // the body column and the row of the name
+}
+
+func (m Model) introGeom() introGeom {
+	const span = 1.45
+	ph := m.h - 4
+	uy := float64(ph) / span
+	ux := uy * 2.47
+	if 2.15*ux > float64(m.w) {
+		ux = float64(m.w) / 2.15
+		uy = ux / 2.47
+	}
+	return introGeom{w: m.w, h: max(m.h-1, 1), ux: ux, uy: uy, top: (float64(ph) - span*uy) / 2, cx: m.w / 2, row: max(m.h/2-1, 0)}
+}
+
+// render puts the cells on the screen; "top" cells win, otherwise the later cell wins.
+func (g introGeom) render(cells []icell) string {
+	grid := make([]icell, g.w*g.h)
+	used := make([]bool, g.w*g.h)
+	place := func(c icell) {
+		x, y := int(math.Round(c.x)), int(math.Round(c.y))
+		if x < 0 || y < 0 || x >= g.w || y >= g.h || used[y*g.w+x] {
+			return
+		}
+		used[y*g.w+x] = true
+		grid[y*g.w+x] = c
+	}
+	for i := len(cells) - 1; i >= 0; i-- {
+		if cells[i].top {
+			place(cells[i])
+		}
+	}
+	for i := len(cells) - 1; i >= 0; i-- {
+		if !cells[i].top {
+			place(cells[i])
+		}
+	}
+	var b strings.Builder
+	for y := 0; y < g.h; y++ {
+		last := ""
+		for x := 0; x < g.w; x++ {
+			if !used[y*g.w+x] {
+				if last != "" {
+					b.WriteString("\x1b[0m")
+					last = ""
+				}
+				b.WriteByte(' ')
+				continue
+			}
+			c := grid[y*g.w+x]
+			st := "\x1b[0m" + c.c.esc()
+			if c.bold {
+				st = "\x1b[0;1m" + c.c.esc()
+			}
+			if st != last {
+				b.WriteString(st)
+				last = st
+			}
+			b.WriteRune(c.ch)
+		}
+		b.WriteString("\x1b[0m\n")
+	}
+	return b.String()
+}
+
+// ---------- 1. the studio ----------
+
+func (m Model) studioCells(g introGeom, u float64) []icell {
+	var out []icell
+	words := []string{"Gosha", "Help", "Me"}
+	full := strings.Join(words, " ")
+	x0 := float64(g.cx) - float64(len(full))/2
+	row := float64(g.row - 1)
+	fade := clamp01(u/0.35) * (1 - clamp01((u-1.65)/0.35))
+	slide := easeInOut((u - 0.45) / 0.45)
+	pos := 0
+	for i, w := range words {
+		start := float64(g.cx - 1 + i)
+		out = append(out, icell{x: start + (x0+float64(pos)-start)*slide, y: row, ch: rune(w[0]),
+			c: mix(colWhite, colCore, slide).dim(fade), bold: true, top: true})
+		for j := 1; j < len(w); j++ {
+			at := 0.75 + float64(j-1)*0.07 + float64(i)*0.05
+			if k := clamp01((u - at) / 0.15); k > 0 {
+				out = append(out, icell{x: x0 + float64(pos+j), y: row, ch: rune(w[j]), c: colGrey.dim(k * fade)})
+			}
+		}
+		pos += len(w) + 1
+	}
+	if k := clamp01((u-1.0)/0.3) * fade; k > 0 {
+		pres := []rune(m.s("представляет", "presents"))
+		px := float64(g.cx) - float64(len(pres))/2
+		for i, ch := range pres {
+			out = append(out, icell{x: px + float64(i), y: row + 2, ch: ch, c: rgb{110, 105, 135}.dim(k)})
+		}
+	}
+	return out
+}
+
+// ---------- 2. the wings ----------
+
+// beat goes 0 -> 1 -> 0 on each of the two beats, and stays 0 before and after.
+func beat(t float64) float64 {
+	if t < beatOpen || t > beatOpen+2*beatLen {
+		return 0
+	}
+	return math.Abs(math.Sin(math.Pi * (t - beatOpen) / beatLen))
+}
+
+func wingScale(t float64) float64 { return math.Max(0.18, math.Cos(beat(t)*1.05)) }
+func wingHover(t float64) float64 { return -beat(t) * 0.06 }
+
+func (m Model) wingCells(g introGeom, f int) []icell {
+	t := float64(f) / fps
+	scale := wingScale(t)
+	if t < beatOpen {
+		scale *= 0.15 + 0.85*t/beatOpen
+	}
+	fade := clamp01(float64(f) / 12)
+	cells := append(g.wings(t, f, scale, wingHover(t)), introPollen(g, f)...)
+	for i := range cells {
+		cells[i].c = cells[i].c.dim(fade)
+	}
+	return cells
+}
+
+// wings draws antennae, body and wings; scale squeezes the wings across (a beat), hover moves all up.
+func (g introGeom) wings(t float64, f int, scale, hover float64) []icell {
+	var out []icell
+	for y := 0; y < g.h; y++ {
+		src := introCode(y, f)
+		for x := 0; x < g.w; x++ {
+			dx := x - g.cx
+			nx := float64(dx) / g.ux
+			ny := (float64(y)+0.5-g.top)/g.uy - 0.82 - hover
+			if ny < -0.45 && ny > -0.8 { // antennae grow from the head above the wings, with knobs
+				k := (-ny - 0.45) / 0.35
+				if tx := math.Round((0.03 + 0.2*math.Pow(k, 1.5)) * g.ux); math.Abs(float64(dx)) == tx && tx > 0 {
+					ch := '╲'
+					if dx > 0 {
+						ch = '╱'
+					}
+					if ny < -0.72 {
+						ch = '°'
+					}
+					out = append(out, icell{x: float64(x), y: float64(y), ch: ch, c: colCore})
+					continue
+				}
+			}
+			if dx == 0 && ny >= -0.47 && ny <= 0.42 { // body: head, thorax, tail
+				ch := '┃'
+				switch {
+				case ny < -0.33:
+					ch = '◆'
+				case ny > 0.34:
+					ch = '▼'
+				}
+				out = append(out, icell{x: float64(x), y: float64(y), ch: ch, c: colCore})
+				continue
+			}
+			in, edge, vein := wingShape(math.Abs(nx)/scale, ny)
+			if !in {
+				continue
+			}
+			glow := 0.5 + 0.5*math.Sin(t*6-edge*4.5+cellPhase(x, y))
+			c := icell{x: float64(x), y: float64(y)}
+			switch {
+			case edge > 0.89:
+				c.ch, c.c = edgeRunes[(x+y+int(t*10))%len(edgeRunes)], mix(colMid, colEdge, 0.7+0.3*glow)
+			case vein:
+				c.ch, c.c = veinRunes[(x+y)%len(veinRunes)], mix(colCore, colVein, glow)
+			default: // darker while the wing is folded: it turns away from us
+				c.ch, c.c = src[x%len(src)], mix(colCore, colMid, edge).dim(0.5+0.5*scale)
+			}
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// introPollen: specks that leave the wings every other frame and fade out in about 22 frames.
+func introPollen(g introGeom, f int) []icell {
+	var out []icell
+	for s := max(0, f-22); s <= f; s++ {
+		r := rand.New(rand.NewPCG(uint64(s), 7))
+		if r.Float64() > 0.65 {
+			continue
+		}
+		side := 1.0
+		if r.IntN(2) == 0 {
+			side = -1
+		}
+		ts := float64(s) / fps
+		sx, sy := g.ux/37.8, g.uy/15.3 // the first sketch was drawn on a 90 x 34 screen
+		x0 := float64(g.cx) + side*wingScale(ts)*(8+r.Float64()*20)*sx
+		y0 := g.top + (0.82+wingHover(ts))*g.uy + (r.Float64()-0.5)*14*sy
+		vx, vy := side*(0.15+r.Float64()*0.3)*sx, (0.1+r.Float64()*0.25)*sy
+		a := float64(f - s)
+		if life := 1 - a*0.045; life > 0 {
+			out = append(out, icell{x: x0 + vx*a, y: y0 + vy*a, ch: sparkRunes[(s*7)%len(sparkRunes)], c: colSpark.dim(life)})
+		}
+	}
+	return out
+}
+
+// ---------- 3. pollen becomes the name ----------
+
+func (m Model) finaleCells(g introGeom, u float64) []icell {
+	const fly, travel = 0.55, 1.0
+	t := float64(wingsEnd-studioEnd) / fps
+	snap := g.wings(t, wingsEnd-studioEnd, wingScale(t), wingHover(t))
+	names := m.nameCells(g, func(int) float64 { return 1 }, -1)
+	r := rand.New(rand.NewPCG(42, 1))
+	order := r.Perm(len(snap))
+	target := map[int]int{} // index in snap -> index in names
+	for j := range names {
+		for k := 0; k < 4 && j*4+k < len(order); k++ {
+			target[order[j*4+k]] = j
+		}
+	}
+	arrive := map[int]float64{}
+	var out []icell
+	for i, c := range snap {
+		dx, dy := (c.x-float64(g.cx))/2.4, c.y-float64(g.row)
+		l := math.Max(math.Hypot(dx, dy), 1e-6)
+		dist := 2 + r.Float64()*7
+		sx, sy := c.x+dx/l*dist*2.4, c.y+dy/l*dist*0.9+1.5
+		delay := r.Float64() * 0.3
+		a := easeOut((u - delay) / fly)
+		x, y := c.x+(sx-c.x)*a, c.y+(sy-c.y)*a
+		col := mix(c.c, colSpark, a)
+		ch := c.ch
+		if a >= 0.25 {
+			ch = sparkRunes[(int(c.x)*3+int(c.y))%len(sparkRunes)]
+		}
+		alpha := 1.0
+		if j, ok := target[i]; ok {
+			at := delay + fly + travel
+			if old, seen := arrive[j]; !seen || at < old {
+				arrive[j] = at
+			}
+			b := (u - delay - fly) / travel
+			if b >= 1 {
+				continue
+			}
+			if b > 0 {
+				e := easeInOut(b)
+				x, y = sx+(names[j].x-sx)*e, sy+(names[j].y-sy)*e
+				col = mix(colSpark, colWhite, e)
+			}
+		} else {
+			alpha = 1 - clamp01((u-0.25)/0.8)
+		}
+		if alpha > 0 {
+			out = append(out, icell{x: x, y: y, ch: ch, c: col.dim(alpha)})
+		}
+	}
+	out = append(out, m.nameCells(g, func(j int) float64 { return (u - arrive[j]) / 0.35 }, -1)...)
+	if k := (u - (float64(finaleEnd-wingsEnd)/fps - 0.5)) / 0.5; k > 0 {
+		out = append(out, m.tagCells(g, k)...)
+	}
+	return out
+}
+
+// nameCells: "butterfly" in ice cyan, "NET" in magenta. reveal(j) goes 0..1 for letter j: a white
+// flash that settles into the colour. sweep >= 0 runs a light over the letters at that column.
+func (m Model) nameCells(g introGeom, reveal func(int) float64, sweep float64) []icell {
+	name := []rune(productName)
+	net := strings.Index(productName, "NET")
+	x0 := g.cx - len(name)/2
+	var out []icell
+	for j, ch := range name {
+		k := reveal(j)
+		if k <= 0 {
+			continue
+		}
+		base := colCore
+		if j >= net {
+			base = colEdge
+		}
+		col := base
+		switch {
+		case k < 0.6:
+			col = colWhite.dim(k / 0.6)
+		case k < 1:
+			col = mix(colWhite, base, (k-0.6)/0.4)
+		}
+		x := float64(x0 + j)
+		if sweep >= 0 {
+			col = mix(col, colWhite, 0.8*math.Exp(-(x-sweep)*(x-sweep)/6))
+		}
+		out = append(out, icell{x: x, y: float64(g.row), ch: ch, c: col, bold: true, top: true})
+	}
+	return out
+}
+
+func (m Model) tagCells(g introGeom, k float64) []icell {
+	tag := []rune(m.s("кидаешь ссылку, получаешь файл", "send a link, get the file"))
+	x0 := float64(g.cx) - float64(len(tag))/2
+	out := make([]icell, 0, len(tag))
+	for i, ch := range tag {
+		if ch != ' ' {
+			out = append(out, icell{x: x0 + float64(i), y: float64(g.row + 2), ch: ch, c: colSpark.dim(easeOut(k)), top: true})
+		}
+	}
+	return out
+}
+
+// ---------- helpers ----------
+
+func clamp01(v float64) float64 { return math.Max(0, math.Min(1, v)) }
+func easeOut(v float64) float64 { return 1 - math.Pow(1-clamp01(v), 3) }
+func easeInOut(v float64) float64 {
+	v = clamp01(v)
+	if v < 0.5 {
+		return 4 * v * v * v
+	}
+	return 1 - math.Pow(-2*v+2, 3)/2
+}
 
 type rgb struct{ r, g, b float64 }
 
 func mix(a, c rgb, k float64) rgb {
-	k = math.Max(0, math.Min(1, k))
+	k = clamp01(k)
 	return rgb{a.r + (c.r-a.r)*k, a.g + (c.g-a.g)*k, a.b + (c.b-a.b)*k}
 }
 
@@ -777,33 +1025,6 @@ func cellPhase(x, y int) float64 {
 	return float64(h%628) / 100
 }
 
-// introPollen: specks that leave the wings every other frame and fade out in about 22 frames.
-func introPollen(f, pw, ph int, ux, uy, top, hover float64) map[[2]int]float64 {
-	out := map[[2]int]float64{}
-	for s := max(0, f-22); s <= f; s++ {
-		r := rand.New(rand.NewPCG(uint64(s), 7))
-		if r.Float64() > 0.65 {
-			continue
-		}
-		side := 1.0
-		if r.IntN(2) == 0 {
-			side = -1
-		}
-		ts := float64(s) * introStep.Seconds()
-		sc := math.Max(0.18, math.Cos(math.Sin(ts*1.7*math.Pi)*1.05))
-		sx, sy := ux/37.8, uy/15.3 // the example was drawn on a 90 x 34 screen
-		x0 := float64(pw/2) + side*sc*(8+r.Float64()*20)*sx
-		y0 := top + (0.82+hover)*uy + (r.Float64()-0.5)*14*sy
-		vx, vy := side*(0.15+r.Float64()*0.3)*sx, (0.1+r.Float64()*0.25)*sy
-		a := float64(f - s)
-		x, y := int(x0+vx*a), int(y0+vy*a)
-		if life := 1 - a*0.045; life > 0 && x >= 0 && y >= 0 && x < pw && y < ph {
-			out[[2]int{x, y}] = life
-		}
-	}
-	return out
-}
-
 func (m Model) item(sel bool, text, detail string) string {
 	if sel {
 		return fmt.Sprintf(" %s %s  %s\n", stSel.Render("›"), stSel.Render(text), stDim.Render(detail))
@@ -828,7 +1049,7 @@ func (m Model) viewMenu() string {
 	var b strings.Builder
 	b.WriteString(m.header() + "\n\n")
 	if m.installed {
-		b.WriteString(m.s("GHM Net уже стоит на этом компьютере.", "GHM Net is already on this computer.") + "\n\n")
+		b.WriteString(m.s("butterflyNET уже стоит на этом компьютере.", "butterflyNET is already on this computer.") + "\n\n")
 	} else {
 		b.WriteString(m.s("Свой Telegram-бот, который качает по ссылке:\nYouTube, Instagram, TikTok, VK Видео, Twitch, X,\nPinterest, SoundCloud, Spotify, Яндекс Музыка\nи ещё больше тысячи сайтов через yt-dlp.\nРаботает на этом компьютере, а кто им пользуется, решаешь ты.",
 			"Your own Telegram bot that downloads by link:\nYouTube, Instagram, TikTok, VK Video, Twitch, X,\nPinterest, SoundCloud, Spotify, Yandex Music\nand over a thousand more sites through yt-dlp.\nIt runs on this computer, and you decide who may use it.") + "\n\n")
@@ -1038,7 +1259,7 @@ func (m Model) viewConfirm() string {
 func (m Model) viewRemove() string {
 	var b strings.Builder
 	b.WriteString(m.header() + "\n\n")
-	b.WriteString(stBad.Render(m.s("Удалить GHM Net с этого компьютера?", "Remove GHM Net from this computer?")) + "\n\n")
+	b.WriteString(stBad.Render(m.s("Удалить butterflyNET с этого компьютера?", "Remove butterflyNET from this computer?")) + "\n\n")
 	b.WriteString(m.s("Остановлю бота, уберу автозапуск, удалю программы, настройки и токен.\nСам бот в Telegram останется: удалить его можно в @BotFather командой /deletebot.",
 		"I will stop the bot, remove autostart, delete the programs, settings and token.\nThe Telegram bot itself stays: delete it in @BotFather with /deletebot.") + "\n\n")
 	b.WriteString(stDim.Render(m.s("y - удалить · n - назад", "y - remove · n - back")))
@@ -1121,7 +1342,7 @@ func (m Model) viewResult() string {
 		case "token":
 			b.WriteString(stOK.Render(m.s("Токен заменён, бот перезапущен.", "The token is replaced, the bot restarted.")) + "\n\n")
 		case "remove":
-			b.WriteString(stOK.Render(m.s("GHM Net удалён с этого компьютера.", "GHM Net is removed from this computer.")) + "\n\n")
+			b.WriteString(stOK.Render(m.s("butterflyNET удалён с этого компьютера.", "butterflyNET is removed from this computer.")) + "\n\n")
 		}
 	}
 	b.WriteString(stDim.Render(m.s("Enter - меню · q - выход", "Enter - menu · q - quit")))
