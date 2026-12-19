@@ -14,10 +14,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/OWNER/butterflynet/internal/app"
-	"github.com/OWNER/butterflynet/internal/config"
-	"github.com/OWNER/butterflynet/internal/service"
-	"github.com/OWNER/butterflynet/internal/setup"
+	"github.com/Gosha4len/butterflynet/internal/app"
+	"github.com/Gosha4len/butterflynet/internal/config"
+	"github.com/Gosha4len/butterflynet/internal/service"
+	"github.com/Gosha4len/butterflynet/internal/setup"
 )
 
 type screen int

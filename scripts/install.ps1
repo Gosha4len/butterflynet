@@ -2,7 +2,7 @@
 # Downloads butterflynet for this computer from the latest GitHub release,
 # checks it against SHA256SUMS from the same release and starts it.
 $ErrorActionPreference = 'Stop'
-$repo = 'OWNER/butterflynet'
+$repo = 'Gosha4len/butterflynet'
 $base = "https://github.com/$repo/releases/latest/download"
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)

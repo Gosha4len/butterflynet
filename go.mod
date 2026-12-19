@@ -1,4 +1,4 @@
-module github.com/OWNER/butterflynet
+module github.com/Gosha4len/butterflynet
 
 go 1.27
 

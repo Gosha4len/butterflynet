@@ -16,7 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/OWNER/butterflynet/internal/config"
+	"github.com/Gosha4len/butterflynet/internal/config"
 )
 
 const shareRequestID = 7

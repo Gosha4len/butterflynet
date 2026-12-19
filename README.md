@@ -17,16 +17,18 @@
 
 Нужен Telegram и компьютер, который будет включён, пока ты пользуешься ботом: Linux (подойдёт Raspberry Pi), macOS или Windows.
 
+Версия 0.1: вживую проверена на Linux (Raspberry Pi 5). Для macOS и Windows программа собирается, но живой проверки ещё не было: если что-то не так, напиши в Issues.
+
 **Linux и macOS**, в терминале:
 
 ```bash
-curl -fsSL https://github.com/OWNER/butterflynet/releases/latest/download/install.sh -o install.sh && sh install.sh
+curl -fsSL https://github.com/Gosha4len/butterflynet/releases/latest/download/install.sh -o install.sh && sh install.sh
 ```
 
 **Windows**, в PowerShell от имени администратора:
 
 ```powershell
-irm https://github.com/OWNER/butterflynet/releases/latest/download/install.ps1 | iex
+irm https://github.com/Gosha4len/butterflynet/releases/latest/download/install.ps1 -OutFile install.ps1; powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 Дальше установщик всё объясняет сам:
@@ -83,7 +85,7 @@ irm https://github.com/OWNER/butterflynet/releases/latest/download/install.ps1 |
 
 ```bash
 go test ./...
-scripts/release.sh v1.0.0 OWNER
+scripts/release.sh v0.1.0
 ```
 
 ---
@@ -95,16 +97,18 @@ Your own Telegram bot that downloads by link: YouTube, Instagram (reels, posts, 
 > For personal use and testing only : )
 > You are responsible for what you download and from where. Respect site rules and copyright.
 
+Version 0.1 is tested live on Linux (Raspberry Pi 5). It builds for macOS and Windows, but those are not tested live yet: if something goes wrong, open an issue.
+
 **Linux and macOS:**
 
 ```bash
-curl -fsSL https://github.com/OWNER/butterflynet/releases/latest/download/install.sh -o install.sh && sh install.sh
+curl -fsSL https://github.com/Gosha4len/butterflynet/releases/latest/download/install.sh -o install.sh && sh install.sh
 ```
 
 **Windows**, PowerShell as administrator:
 
 ```powershell
-irm https://github.com/OWNER/butterflynet/releases/latest/download/install.ps1 | iex
+irm https://github.com/Gosha4len/butterflynet/releases/latest/download/install.ps1 -OutFile install.ps1; powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 The installer walks you through making the bot in @BotFather, finds your Telegram ID when you tap Start in your new bot, downloads yt-dlp, deno and ffmpeg from their official release pages with checksum checks, and starts the bot with the computer. Run the same command again to update, change the token, see diagnostics or remove it.

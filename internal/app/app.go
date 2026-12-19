@@ -13,13 +13,13 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/OWNER/butterflynet/internal/config"
-	"github.com/OWNER/butterflynet/internal/service"
-	"github.com/OWNER/butterflynet/internal/setup"
-	"github.com/OWNER/butterflynet/internal/tools"
+	"github.com/Gosha4len/butterflynet/internal/config"
+	"github.com/Gosha4len/butterflynet/internal/service"
+	"github.com/Gosha4len/butterflynet/internal/setup"
+	"github.com/Gosha4len/butterflynet/internal/tools"
 )
 
-// Version is set at build time: -ldflags "-X github.com/OWNER/butterflynet/internal/app.Version=v1.0.0".
+// Version is set at build time: -ldflags "-X github.com/Gosha4len/butterflynet/internal/app.Version=v1.0.0".
 var Version = "dev"
 
 type State int

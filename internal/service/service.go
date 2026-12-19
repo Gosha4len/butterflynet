@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OWNER/butterflynet/internal/config"
+	"github.com/Gosha4len/butterflynet/internal/config"
 )
 
 const (

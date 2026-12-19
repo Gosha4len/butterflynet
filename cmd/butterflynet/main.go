@@ -19,10 +19,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/OWNER/butterflynet/internal/app"
-	"github.com/OWNER/butterflynet/internal/bot"
-	"github.com/OWNER/butterflynet/internal/config"
-	"github.com/OWNER/butterflynet/internal/ui"
+	"github.com/Gosha4len/butterflynet/internal/app"
+	"github.com/Gosha4len/butterflynet/internal/bot"
+	"github.com/Gosha4len/butterflynet/internal/config"
+	"github.com/Gosha4len/butterflynet/internal/ui"
 )
 
 func main() {

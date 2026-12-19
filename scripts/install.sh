@@ -5,7 +5,7 @@
 # Read it before running: it does nothing else.
 set -eu
 
-REPO="OWNER/butterflynet"
+REPO="Gosha4len/butterflynet"
 BASE="https://github.com/$REPO/releases/latest/download"
 
 case "$(uname -s)" in
