@@ -31,7 +31,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OWNER/ghmnet/internal/config"
+	"github.com/OWNER/butterflynet/internal/config"
 )
 
 const maxDownload = 400 << 20
@@ -127,7 +127,7 @@ func get(ctx context.Context, u string) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "ghmnet-installer")
+	req.Header.Set("User-Agent", "butterflynet-installer")
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

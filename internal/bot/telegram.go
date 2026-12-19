@@ -263,7 +263,7 @@ func (t *TG) Upload(ctx context.Context, method string, fields map[string]string
 	if _, err := rand.Read(rb[:]); err != nil {
 		return err
 	}
-	boundary := "ghmnet" + hex.EncodeToString(rb[:])
+	boundary := "butterflynet" + hex.EncodeToString(rb[:])
 	return t.do(ctx, t.upload, method, "multipart/form-data; boundary="+boundary,
 		func() (io.Reader, int64, error) { return buildMultipart(boundary, fields, files) }, out)
 }

@@ -1,8 +1,8 @@
 // Package service starts the bot with the computer and keeps it running.
 //
-//	Linux   - systemd unit ghmnet.service, own user "ghmnet" without rights, sandboxed
+//	Linux   - systemd unit butterflynet.service, own user "butterflynet" without rights, sandboxed
 //	macOS   - LaunchAgent (works while you are logged in; turn on automatic login for a headless Mac)
-//	Windows - Task Scheduler task "GHMnet" at startup as LOCAL SERVICE (nobody has to log in)
+//	Windows - Task Scheduler task "butterflyNET" at startup as LOCAL SERVICE (nobody has to log in)
 package service
 
 import (
@@ -19,15 +19,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OWNER/ghmnet/internal/config"
+	"github.com/OWNER/butterflynet/internal/config"
 )
 
 const (
-	Name      = "ghmnet"
-	unitPath  = "/etc/systemd/system/ghmnet.service"
-	macLabel  = "net.ghm.bot"
-	winTask   = "GHMnet"
-	linuxUser = "ghmnet"
+	Name      = "butterflynet"
+	unitPath  = "/etc/systemd/system/butterflynet.service"
+	macLabel  = "net.ghm.butterflynet"
+	winTask   = "butterflyNET"
+	linuxUser = "butterflynet"
 )
 
 func run(name string, args ...string) (string, error) {
@@ -140,13 +140,13 @@ Type=simple
 User=` + linuxUser + `
 Group=` + linuxUser + `
 ExecStart=` + l.Exe() + ` run
-Environment=GHMNET_APP=` + l.App + `
+Environment=BUTTERFLYNET_APP=` + l.App + `
 Environment=HOME=` + l.Cache + `
 Environment=XDG_CACHE_HOME=` + l.Cache + `
 Environment=DENO_DIR=` + filepath.Join(l.Cache, "deno") + `
 LoadCredential=token:` + l.TokenFile() + `
-StateDirectory=ghmnet
-CacheDirectory=ghmnet
+StateDirectory=butterflynet
+CacheDirectory=butterflynet
 Restart=always
 RestartSec=10
 TimeoutStopSec=20
@@ -190,7 +190,7 @@ func plistPath() string {
 
 func macLog() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Library", "Logs", "GHMnet.log")
+	return filepath.Join(home, "Library", "Logs", "butterflyNET.log")
 }
 
 func xmlEscape(s string) string {
@@ -323,7 +323,7 @@ func Running() bool {
 func Logs(l config.Layout, n int) string {
 	switch runtime.GOOS {
 	case "windows":
-		return tail(filepath.Join(l.State, "ghmnet.log"), n)
+		return tail(filepath.Join(l.State, "butterflynet.log"), n)
 	case "linux":
 		out, _ := run("journalctl", "-u", Name, "-n", strconv.Itoa(n), "--no-pager", "-o", "cat")
 		return out

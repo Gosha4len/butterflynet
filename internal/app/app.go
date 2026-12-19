@@ -13,13 +13,13 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/OWNER/ghmnet/internal/config"
-	"github.com/OWNER/ghmnet/internal/service"
-	"github.com/OWNER/ghmnet/internal/setup"
-	"github.com/OWNER/ghmnet/internal/tools"
+	"github.com/OWNER/butterflynet/internal/config"
+	"github.com/OWNER/butterflynet/internal/service"
+	"github.com/OWNER/butterflynet/internal/setup"
+	"github.com/OWNER/butterflynet/internal/tools"
 )
 
-// Version is set at build time: -ldflags "-X github.com/OWNER/ghmnet/internal/app.Version=v1.0.0".
+// Version is set at build time: -ldflags "-X github.com/OWNER/butterflynet/internal/app.Version=v1.0.0".
 var Version = "dev"
 
 type State int

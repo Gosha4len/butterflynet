@@ -1,6 +1,6 @@
 # butterflyNET
 
-от GHM (Gosha Help Me)
+от GHM (Gosha Help Me) · by gosha_4len
 
 Свой Telegram-бот, который качает по ссылке: YouTube, Instagram (рилсы, посты, карусели), TikTok, VK Видео, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify, Apple Music, Deezer, Шазам и Яндекс Музыка. Бот работает на твоём компьютере, а кто им пользуется, решаешь ты.
 
@@ -20,13 +20,13 @@
 **Linux и macOS**, в терминале:
 
 ```bash
-curl -fsSL https://github.com/OWNER/ghmnet/releases/latest/download/install.sh -o install.sh && sh install.sh
+curl -fsSL https://github.com/OWNER/butterflynet/releases/latest/download/install.sh -o install.sh && sh install.sh
 ```
 
 **Windows**, в PowerShell от имени администратора:
 
 ```powershell
-irm https://github.com/OWNER/ghmnet/releases/latest/download/install.ps1 | iex
+irm https://github.com/OWNER/butterflynet/releases/latest/download/install.ps1 | iex
 ```
 
 Дальше установщик всё объясняет сам:
@@ -73,9 +73,9 @@ irm https://github.com/OWNER/ghmnet/releases/latest/download/install.ps1 | iex
 
 | Система | Программа и настройки | Автозапуск |
 |---|---|---|
-| Linux | `/opt/ghmnet`, `/etc/ghmnet`, `/var/lib/ghmnet` | systemd, `ghmnet.service` |
-| macOS | `~/Library/Application Support/GHMnet` | LaunchAgent, работает, пока ты вошёл в систему |
-| Windows | `C:\ProgramData\GHMnet` | Планировщик заданий, задача `GHMnet`, при включении компьютера |
+| Linux | `/opt/butterflynet`, `/etc/butterflynet`, `/var/lib/butterflynet` | systemd, `butterflynet.service` |
+| macOS | `~/Library/Application Support/butterflyNET` | LaunchAgent, работает, пока ты вошёл в систему |
+| Windows | `C:\ProgramData\butterflyNET` | Планировщик заданий, задача `butterflyNET`, при включении компьютера |
 
 На Windows и macOS система может предупредить, что программа от неизвестного разработчика: у проекта нет платной подписи. Установщик проверяет контрольную сумму, а исходный код открыт.
 
@@ -98,13 +98,13 @@ Your own Telegram bot that downloads by link: YouTube, Instagram (reels, posts, 
 **Linux and macOS:**
 
 ```bash
-curl -fsSL https://github.com/OWNER/ghmnet/releases/latest/download/install.sh -o install.sh && sh install.sh
+curl -fsSL https://github.com/OWNER/butterflynet/releases/latest/download/install.sh -o install.sh && sh install.sh
 ```
 
 **Windows**, PowerShell as administrator:
 
 ```powershell
-irm https://github.com/OWNER/ghmnet/releases/latest/download/install.ps1 | iex
+irm https://github.com/OWNER/butterflynet/releases/latest/download/install.ps1 | iex
 ```
 
 The installer walks you through making the bot in @BotFather, finds your Telegram ID when you tap Start in your new bot, downloads yt-dlp, deno and ffmpeg from their official release pages with checksum checks, and starts the bot with the computer. Run the same command again to update, change the token, see diagnostics or remove it.
@@ -112,3 +112,7 @@ The installer walks you through making the bot in @BotFather, finds your Telegra
 The owner changes the bot name, description, avatar, language, who may use it and video quality from Telegram with `/settings`.
 
 License: MIT.
+
+---
+
+butterflyNET · GHM (Gosha Help Me) · by gosha_4len

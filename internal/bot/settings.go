@@ -16,7 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/OWNER/ghmnet/internal/config"
+	"github.com/OWNER/butterflynet/internal/config"
 )
 
 const shareRequestID = 7

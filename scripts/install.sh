@@ -1,11 +1,11 @@
 #!/bin/sh
 # butterflyNET installer for Linux and macOS.
-# Downloads the ghmnet program for this computer from the latest GitHub release,
+# Downloads the butterflynet program for this computer from the latest GitHub release,
 # checks it against SHA256SUMS from the same release and starts it.
 # Read it before running: it does nothing else.
 set -eu
 
-REPO="OWNER/ghmnet"
+REPO="OWNER/butterflynet"
 BASE="https://github.com/$REPO/releases/latest/download"
 
 case "$(uname -s)" in
@@ -19,7 +19,7 @@ case "$(uname -m)" in
   *) echo "This processor is not supported: $(uname -m)"; exit 1 ;;
 esac
 
-file="ghmnet-$os-$arch"
+file="butterflynet-$os-$arch"
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT INT TERM
 

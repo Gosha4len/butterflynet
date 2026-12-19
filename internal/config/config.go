@@ -2,9 +2,9 @@
 //
 // Layouts:
 //
-//	Linux as root  - program /opt/ghmnet, token /etc/ghmnet/token, settings and tools /var/lib/ghmnet, cache /var/cache/ghmnet
-//	macOS          - ~/Library/Application Support/GHMnet, ~/Library/Caches/GHMnet
-//	Windows        - %ProgramData%\GHMnet (cache inside it)
+//	Linux as root  - program /opt/butterflynet, token /etc/butterflynet/token, settings and tools /var/lib/butterflynet, cache /var/cache/butterflynet
+//	macOS          - ~/Library/Application Support/butterflyNET, ~/Library/Caches/butterflyNET
+//	Windows        - %ProgramData%\butterflyNET (cache inside it)
 package config
 
 import (
@@ -32,7 +32,7 @@ func (l Layout) Bin() string          { return filepath.Join(l.State, "tools") }
 func (l Layout) TokenFile() string    { return filepath.Join(l.Etc, "token") }
 func (l Layout) SettingsFile() string { return filepath.Join(l.State, "settings.json") }
 func (l Layout) Exe() string {
-	name := "ghmnet"
+	name := "butterflynet"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
@@ -51,27 +51,27 @@ func (l Layout) Tool(name string) string {
 func Detect() (Layout, error) {
 	switch runtime.GOOS {
 	case "linux":
-		// one system-wide install, run by systemd as the "ghmnet" user without any rights
-		return Layout{System: true, App: "/opt/ghmnet", Etc: "/etc/ghmnet", State: "/var/lib/ghmnet", Cache: "/var/cache/ghmnet"}, nil
+		// one system-wide install, run by systemd as the "butterflynet" user without any rights
+		return Layout{System: true, App: "/opt/butterflynet", Etc: "/etc/butterflynet", State: "/var/lib/butterflynet", Cache: "/var/cache/butterflynet"}, nil
 	case "darwin":
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return Layout{}, err
 		}
-		app := filepath.Join(home, "Library", "Application Support", "GHMnet")
-		return Layout{App: app, Etc: app, State: app, Cache: filepath.Join(home, "Library", "Caches", "GHMnet")}, nil
+		app := filepath.Join(home, "Library", "Application Support", "butterflyNET")
+		return Layout{App: app, Etc: app, State: app, Cache: filepath.Join(home, "Library", "Caches", "butterflyNET")}, nil
 	case "windows":
 		// ProgramData: the bot runs at startup as LOCAL SERVICE, without anyone logged in
 		base := os.Getenv("ProgramData")
 		if base == "" {
 			base = `C:\ProgramData`
 		}
-		return Home(filepath.Join(base, "GHMnet")), nil
+		return Home(filepath.Join(base, "butterflyNET")), nil
 	}
 	return Layout{}, errors.New("this system is not supported: " + runtime.GOOS)
 }
 
-// Home puts everything in one folder (Windows, and "ghmnet run --home DIR").
+// Home puts everything in one folder (Windows, and "butterflynet run --home DIR").
 func Home(dir string) Layout {
 	return Layout{App: dir, Etc: dir, State: dir, Cache: filepath.Join(dir, "cache")}
 }
@@ -87,7 +87,7 @@ func FromEnv(l Layout) Layout {
 	if v := os.Getenv("CREDENTIALS_DIRECTORY"); v != "" {
 		l.Etc = v
 	}
-	if v := os.Getenv("GHMNET_APP"); v != "" {
+	if v := os.Getenv("BUTTERFLYNET_APP"); v != "" {
 		l.App = v
 	}
 	return l

@@ -1,4 +1,4 @@
-module github.com/OWNER/ghmnet
+module github.com/OWNER/butterflynet
 
 go 1.27
 

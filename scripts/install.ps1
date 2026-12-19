@@ -1,16 +1,16 @@
 # butterflyNET installer for Windows. Run in PowerShell as administrator.
-# Downloads ghmnet for this computer from the latest GitHub release,
+# Downloads butterflynet for this computer from the latest GitHub release,
 # checks it against SHA256SUMS from the same release and starts it.
 $ErrorActionPreference = 'Stop'
-$repo = 'OWNER/ghmnet'
+$repo = 'OWNER/butterflynet'
 $base = "https://github.com/$repo/releases/latest/download"
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) { Write-Host 'Open PowerShell as administrator and run the command again.'; exit 1 }
 
 $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
-$file = "ghmnet-windows-$arch.exe"
-$dir = Join-Path $env:TEMP ("ghmnet-" + [guid]::NewGuid())
+$file = "butterflynet-windows-$arch.exe"
+$dir = Join-Path $env:TEMP ("butterflynet-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $dir | Out-Null
 try {
   Write-Host "butterflyNET: downloading $file"

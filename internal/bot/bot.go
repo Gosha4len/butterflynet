@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OWNER/ghmnet/internal/config"
-	"github.com/OWNER/ghmnet/internal/tools"
+	"github.com/OWNER/butterflynet/internal/config"
+	"github.com/OWNER/butterflynet/internal/tools"
 )
 
 const (

@@ -1,9 +1,9 @@
 // butterflyNET: your own Telegram bot that downloads by link, running on your computer.
 //
-//	ghmnet                 the installer (menu: install, update, change token, diagnostics, remove)
-//	ghmnet --lang en       the installer in English without asking
-//	ghmnet run             the bot itself (the system starts it; you do not need to)
-//	ghmnet version
+//	butterflynet                 the installer (menu: install, update, change token, diagnostics, remove)
+//	butterflynet --lang en       the installer in English without asking
+//	butterflynet run             the bot itself (the system starts it; you do not need to)
+//	butterflynet version
 package main
 
 import (
@@ -19,10 +19,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/OWNER/ghmnet/internal/app"
-	"github.com/OWNER/ghmnet/internal/bot"
-	"github.com/OWNER/ghmnet/internal/config"
-	"github.com/OWNER/ghmnet/internal/ui"
+	"github.com/OWNER/butterflynet/internal/app"
+	"github.com/OWNER/butterflynet/internal/bot"
+	"github.com/OWNER/butterflynet/internal/config"
+	"github.com/OWNER/butterflynet/internal/ui"
 )
 
 func main() {
@@ -32,10 +32,10 @@ func main() {
 		case "run":
 			os.Exit(runBot(args[1:]))
 		case "version", "--version", "-v":
-			fmt.Println("butterflyNET", app.Version, runtime.GOOS+"/"+runtime.GOARCH)
+			fmt.Println("butterflyNET", app.Version, runtime.GOOS+"/"+runtime.GOARCH, "· GHM · by gosha_4len")
 			return
 		case "help", "--help", "-h":
-			fmt.Println("ghmnet [--lang ru|en] [--no-anim]   installer\nghmnet run                          the bot (started by the system)\nghmnet version")
+			fmt.Println("butterflynet [--lang ru|en] [--no-anim]   installer\nbutterflynet run                          the bot (started by the system)\nbutterflynet version")
 			return
 		}
 	}
@@ -66,7 +66,7 @@ func main() {
 }
 
 func systemLang() string {
-	for _, k := range []string{"GHMNET_LANG", "LC_ALL", "LC_MESSAGES", "LANG"} {
+	for _, k := range []string{"BUTTERFLYNET_LANG", "LC_ALL", "LC_MESSAGES", "LANG"} {
 		if v := os.Getenv(k); v != "" {
 			if strings.HasPrefix(strings.ToLower(v), "ru") {
 				return "ru"
@@ -91,7 +91,7 @@ func runBot(args []string) int {
 	}
 	l = config.FromEnv(l)
 	if runtime.GOOS == "windows" { // the task has no console: write the log to a file
-		p := filepath.Join(l.State, "ghmnet.log")
+		p := filepath.Join(l.State, "butterflynet.log")
 		if st, err := os.Stat(p); err == nil && st.Size() > 5<<20 {
 			os.Rename(p, p+".1")
 		}

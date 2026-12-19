@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OWNER/ghmnet/internal/bot"
+	"github.com/OWNER/butterflynet/internal/bot"
 )
 
 // BotFather is where every Telegram bot is made.

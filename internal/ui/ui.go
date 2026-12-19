@@ -14,10 +14,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/OWNER/ghmnet/internal/app"
-	"github.com/OWNER/ghmnet/internal/config"
-	"github.com/OWNER/ghmnet/internal/service"
-	"github.com/OWNER/ghmnet/internal/setup"
+	"github.com/OWNER/butterflynet/internal/app"
+	"github.com/OWNER/butterflynet/internal/config"
+	"github.com/OWNER/butterflynet/internal/service"
+	"github.com/OWNER/butterflynet/internal/setup"
 )
 
 type screen int
@@ -568,7 +568,7 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) header() string {
-	return stTitle.Render("butterflyNET") + stDim.Render("  "+app.Version)
+	return stTitle.Render("butterflyNET") + stDim.Render("  "+app.Version+"  ·  by "+author)
 }
 
 // The intro: lines of what a downloader prints run across the screen while the name is typed in the middle.
@@ -614,6 +614,7 @@ const (
 	beatOpen    = 0.45
 	beatLen     = 0.6
 	productName = "butterflyNET"
+	author      = "gosha_4len"
 )
 
 var (
@@ -942,10 +943,17 @@ func (m Model) nameCells(g introGeom, reveal func(int) float64, sweep float64) [
 func (m Model) tagCells(g introGeom, k float64) []icell {
 	tag := []rune(m.s("кидаешь ссылку, получаешь файл", "send a link, get the file"))
 	x0 := float64(g.cx) - float64(len(tag))/2
-	out := make([]icell, 0, len(tag))
+	out := make([]icell, 0, len(tag)+16)
 	for i, ch := range tag {
 		if ch != ' ' {
 			out = append(out, icell{x: x0 + float64(i), y: float64(g.row + 2), ch: ch, c: colSpark.dim(easeOut(k)), top: true})
+		}
+	}
+	by := []rune("by " + author) // the author, quietly under the tagline
+	bx := float64(g.cx) - float64(len(by))/2
+	for i, ch := range by {
+		if ch != ' ' {
+			out = append(out, icell{x: bx + float64(i), y: float64(g.row + 4), ch: ch, c: rgb{110, 105, 135}.dim(easeOut(k)), top: true})
 		}
 	}
 	return out
