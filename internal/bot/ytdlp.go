@@ -1,0 +1,552 @@
+package bot
+
+// Разбор ссылки и скачивание через официальный файл yt-dlp (yt-dlp_linux_aarch64).
+// yt-dlp - YouTube, Instagram, Pinterest, SoundCloud и сотни других сайтов.
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Failed - ошибка с понятной причиной: её текст уходит пользователю.
+type Failed struct{ Msg string }
+
+func (f *Failed) Error() string { return f.Msg }
+
+type Choice struct {
+	Label string // текст кнопки
+	Mode  string // video | mp3 | orig | best
+	Fmt   string // строка формата yt-dlp (для video)
+}
+
+type Probe struct {
+	URL     string
+	Title   string
+	Choices []Choice
+	Spotify []spTrack // треки Spotify (Mode spotify)
+	Confirm bool      // спросить кнопкой, даже если вариант один (альбом/плейлист)
+}
+
+type Item struct {
+	Path      string
+	Kind      string // video | audio | photo | file
+	Title     string
+	Performer string
+	Duration  int
+	Width     int
+	Height    int
+	Thumb     string
+	Caption   string
+}
+
+type ytFormat struct {
+	FormatID string  `json:"format_id"`
+	Ext      string  `json:"ext"`
+	Width    int     `json:"width"`
+	Height   int     `json:"height"`
+	VCodec   string  `json:"vcodec"`
+	ACodec   string  `json:"acodec"`
+	TBR      float64 `json:"tbr"`
+}
+
+type ytInfo struct {
+	Type     string     `json:"_type"`
+	ID       string     `json:"id"`
+	Title    string     `json:"title"`
+	Ext      string     `json:"ext"`
+	Track    string     `json:"track"`
+	Artist   string     `json:"artist"`
+	Uploader string     `json:"uploader"`
+	Duration float64    `json:"duration"`
+	Width    int        `json:"width"`
+	Height   int        `json:"height"`
+	Filepath string     `json:"filepath"`
+	Formats  []ytFormat `json:"formats"`
+	Entries  []*ytInfo  `json:"entries"`
+}
+
+var (
+	stdP      = []int{2160, 1440, 1080, 720, 480, 360, 240} // «p» = короткая сторона кадра
+	videoExt  = map[string]bool{"mp4": true, "mkv": true, "webm": true, "mov": true}
+	audioExt  = map[string]bool{"mp3": true, "m4a": true, "opus": true, "ogg": true, "flac": true, "wav": true, "aac": true}
+	imageExt  = map[string]bool{"jpg": true, "jpeg": true, "png": true, "webp": true, "gif": true}
+	spotHosts = []string{"open.spotify.com", "spotify.link", "spotify.app.link"}
+	idInName  = regexp.MustCompile(`\[([^\[\]]+)\]$`)
+)
+
+const maxButtons = 4
+
+func isSpotify(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	for _, s := range spotHosts {
+		if h == s || strings.HasSuffix(h, "."+s) {
+			return true
+		}
+	}
+	return false
+}
+
+func pOf(f ytFormat) int {
+	if f.Width > 0 && f.Height > 0 {
+		return min(f.Width, f.Height)
+	}
+	if f.Height > 0 {
+		return f.Height
+	}
+	return f.Width
+}
+
+func stdOf(p int) int {
+	for _, s := range stdP {
+		if float64(p) >= float64(s)*0.9 {
+			return s
+		}
+	}
+	return p
+}
+
+func isAvc(f ytFormat) bool {
+	return strings.HasPrefix(f.VCodec, "avc1") || strings.HasPrefix(f.VCodec, "h264")
+}
+
+// better: H.264 (играет везде, в том числе на iPhone) → больше кадр → больше битрейт.
+func better(a, b ytFormat) bool {
+	if isAvc(a) != isAvc(b) {
+		return isAvc(a)
+	}
+	if pOf(a) != pOf(b) {
+		return pOf(a) > pOf(b)
+	}
+	return a.TBR > b.TBR
+}
+
+func videoChoices(formats []ytFormat, maxP int) []Choice {
+	var video []ytFormat
+	for _, f := range formats {
+		if f.VCodec != "none" && pOf(f) > 0 && f.FormatID != "" {
+			video = append(video, f)
+		}
+	}
+	if len(video) == 0 {
+		return nil
+	}
+	var under []ytFormat
+	for _, f := range video {
+		if float64(pOf(f)) <= float64(maxP)*1.05 {
+			under = append(under, f)
+		}
+	}
+	if len(under) == 0 { // всё выше потолка - берём самый маленький
+		low := video[0]
+		for _, f := range video[1:] {
+			if pOf(f) < pOf(low) {
+				low = f
+			}
+		}
+		under = []ytFormat{low}
+	}
+	best := map[int]ytFormat{}
+	for _, f := range under {
+		s := stdOf(pOf(f))
+		if cur, ok := best[s]; !ok || better(f, cur) {
+			best[s] = f
+		}
+	}
+	keys := make([]int, 0, len(best))
+	for k := range best {
+		keys = append(keys, k)
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(keys)))
+	if len(keys) > maxButtons {
+		keys = keys[:maxButtons]
+	}
+	out := make([]Choice, 0, len(keys))
+	for _, s := range keys {
+		f := best[s]
+		fmtStr := f.FormatID + "/" + f.FormatID + "+bestaudio"
+		if f.ACodec == "none" {
+			fmtStr = fmt.Sprintf("%[1]s+bestaudio[ext=m4a]/%[1]s+bestaudio/%[1]s", f.FormatID)
+		}
+		out = append(out, Choice{Label: fmt.Sprintf("🎬 %dp", s), Mode: "video", Fmt: fmtStr})
+	}
+	return out
+}
+
+// reason переводит хвост ошибки yt-dlp в понятную фразу.
+func reason(stderr string) string {
+	low := strings.ToLower(stderr)
+	switch {
+	case strings.Contains(low, "unsupported url"):
+		return T("Этот сайт или тип ссылки не поддерживается.", "This site or link type is not supported.")
+	case strings.Contains(low, "login"), strings.Contains(low, "rate-limit"),
+		strings.Contains(low, "rate limit"), strings.Contains(low, "sign in"):
+		return T("Сайт просит войти в аккаунт (Instagram так иногда делает). Попробуй позже ещё раз.", "The site asks to log in (Instagram does this sometimes). Try again later.")
+	case strings.Contains(low, "private"):
+		return T("Это закрытый аккаунт или видео.", "This account or video is private.")
+	case strings.Contains(low, "not available"), strings.Contains(low, "removed"), strings.Contains(low, "404"):
+		return T("Материал недоступен или удалён.", "Not available or removed.")
+	}
+	lines := strings.Split(strings.TrimSpace(stderr), "\n")
+	last := strings.TrimSpace(lines[len(lines)-1])
+	last = strings.TrimPrefix(last, "ERROR: ")
+	if last == "" {
+		last = T("неизвестная ошибка", "unknown error")
+	}
+	if r := []rune(last); len(r) > 300 {
+		last = string(r[:300])
+	}
+	return last
+}
+
+func (b *Bot) commonArgs() []string {
+	return []string{
+		"--no-config", "--ignore-config", // никаких чужих файлов настроек
+		"--no-playlist", "--playlist-end", strconv.Itoa(b.cfg.MaxItems),
+		"--ffmpeg-location", b.cfg.FFmpeg,
+		"--socket-timeout", "30", "--retries", "3", "--fragment-retries", "5",
+		"--concurrent-fragments", "8", "--no-mtime", "--no-warnings",
+	}
+}
+
+// tail - последние байты stderr, чтобы не держать в памяти всё.
+type tail struct{ buf []byte }
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > 8192 {
+		t.buf = t.buf[len(t.buf)-8192:]
+	}
+	return len(p), nil
+}
+
+// ytFast: YouTube без лишних запросов (страница видео, настройки клиентов) - разбор 2,9 с вместо 5,6
+// на Pi (замер 19.12), форматы звука те же. Если YouTube что-то поменяет - повтор без него.
+var ytFast = []string{"--extractor-args", "youtube:player_skip=webpage,configs"}
+
+var ytHosts = []string{"youtube.com", "youtu.be", "youtube-nocookie.com"}
+
+func isYouTube(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	for _, s := range ytHosts {
+		if h == s || strings.HasSuffix(h, "."+s) {
+			return true
+		}
+	}
+	return false
+}
+
+// attempt - один вариант запуска yt-dlp; при неудаче пробуем следующий.
+type attempt struct{ fast, aria bool }
+
+// attempts: YouTube - быстрый режим, потом обычный; aria2 на YouTube не используем
+// (YouTube режет многопоточность: 20 с вместо 3 на замере 19.12). Другие сайты - aria2, потом без него.
+func (b *Bot) attempts(link string) []attempt {
+	if isYouTube(link) {
+		return []attempt{{fast: true}, {}}
+	}
+	if b.cfg.Aria2 {
+		return []attempt{{aria: true}, {}}
+	}
+	return []attempt{{}}
+}
+
+func (b *Bot) probe(ctx context.Context, link string) (*Probe, error) {
+	if isSpotify(link) {
+		return b.probeSpotify(ctx, link)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	var lastErr string
+	for _, at := range b.attempts(link) {
+		args := b.commonArgs()
+		if at.fast {
+			args = append(args, ytFast...)
+		}
+		args = append(args, "-J", "--", link)
+		cmd := exec.CommandContext(ctx, b.cfg.YtDlp, args...)
+		var out bytes.Buffer
+		errT := &tail{}
+		cmd.Stdout, cmd.Stderr = &out, errT
+		if err := cmd.Run(); err != nil {
+			if ctx.Err() != nil {
+				return nil, &Failed{T("Сайт долго не отвечает, попробуй ещё раз.", "The site is too slow to answer, try again.")}
+			}
+			lastErr = string(errT.buf)
+			continue
+		}
+		var info ytInfo
+		if err := json.Unmarshal(out.Bytes(), &info); err != nil {
+			return nil, fmt.Errorf("yt-dlp answer: %w", err)
+		}
+		return makeProbe(link, &info, b.cfg.MaxP), nil
+	}
+	return nil, &Failed{reason(lastErr)}
+}
+
+func makeProbe(link string, info *ytInfo, maxP int) *Probe {
+	var entries []*ytInfo
+	for _, e := range info.Entries {
+		if e != nil {
+			entries = append(entries, e)
+		}
+	}
+	if info.Type == "playlist" || len(entries) > 0 {
+		if len(entries) == 1 {
+			info = entries[0]
+		} else {
+			title := info.Title
+			if title == "" {
+				title = T("Подборка", "Collection")
+			}
+			return &Probe{URL: link, Title: title, Choices: []Choice{{Label: fmt.Sprintf(T("📥 Всё (%d)", "📥 All (%d)"), len(entries)), Mode: "best"}}}
+		}
+	}
+	formats := info.Formats
+	if len(formats) == 0 {
+		formats = []ytFormat{{FormatID: "0", Ext: info.Ext, Width: info.Width, Height: info.Height}}
+	}
+	if v := videoChoices(formats, maxP); len(v) > 0 {
+		return &Probe{URL: link, Title: info.Title, Choices: append(v, Choice{Label: "🎵 MP3 320", Mode: "mp3"})}
+	}
+	if imageExt[strings.ToLower(info.Ext)] {
+		return &Probe{URL: link, Title: info.Title, Choices: []Choice{{Label: T("🖼 Картинка", "🖼 Picture"), Mode: "best"}}}
+	}
+	return &Probe{URL: link, Title: info.Title, Choices: []Choice{
+		{Label: "🎵 MP3 320", Mode: "mp3"},
+		{Label: T("🎧 Оригинал без пережатия", "🎧 Original, no re-encoding"), Mode: "orig"},
+	}}
+}
+
+func modeArgs(ch Choice) []string {
+	thumb := []string{"--write-thumbnail", "--convert-thumbnails", "jpg"}
+	switch ch.Mode {
+	case "video":
+		return append([]string{"-f", ch.Fmt, "--merge-output-format", "mp4"}, thumb...)
+	case "mp3":
+		// compression_level 9 - быстрый режим lame: 2,5 с вместо 4,6, те же 320 кбит/с
+		return append([]string{"-f", "bestaudio/best", "-x", "--audio-format", "mp3", "--audio-quality", "320K",
+			"--postprocessor-args", "ExtractAudio+ffmpeg_o:-compression_level 9",
+			"--embed-metadata", "--embed-thumbnail"}, thumb...)
+	case "orig":
+		return append([]string{"-f", "bestaudio[ext=m4a]/bestaudio/best", "-x", "--audio-format", "best",
+			"--embed-metadata"}, thumb...)
+	default: // best: карусель, картинка
+		return []string{"-f", "bv*[vcodec^=avc1]+ba/bv*+ba/b", "--merge-output-format", "mp4"}
+	}
+}
+
+const infoFile = ".info.jsonl"
+
+func (b *Bot) download(ctx context.Context, pr *Probe, ch Choice, dir string, progress func(string)) ([]Item, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	args := append(b.commonArgs(), modeArgs(ch)...)
+	args = append(args,
+		"-o", filepath.Join(dir, "%(title).70B [%(id)s].%(ext)s"),
+		"--print-to-file", "after_move:%()j", filepath.Join(dir, infoFile),
+		"--quiet", "--progress", "--newline",
+		"--progress-template", "download:@@%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s",
+	)
+	tries := b.attempts(pr.URL)
+	var lastErr string
+	for i, at := range tries {
+		run := append([]string{}, args...)
+		if at.fast {
+			run = append(run, ytFast...)
+		}
+		if at.aria {
+			run = append(run, "--downloader", "http:aria2c", "--downloader-args",
+				"aria2c:-x "+b.cfg.Aria2Conn+" -s "+b.cfg.Aria2Conn+" -k 1M --summary-interval=0 --console-log-level=warn --quiet=true")
+		}
+		run = append(run, "--", pr.URL)
+		errText, err := b.runYtDlp(ctx, run, progress)
+		if err == nil {
+			return collect(dir, b.cfg.FFmpeg)
+		}
+		if ctx.Err() != nil {
+			return nil, &Failed{T("Скачивание шло больше 30 минут, остановил.", "The download took over 30 minutes, stopped it.")}
+		}
+		lastErr = errText
+		if i < len(tries)-1 { // недокачанное - в мусор, пробуем следующий вариант
+			clearDir(dir)
+		}
+	}
+	return nil, &Failed{reason(lastErr)}
+}
+
+func (b *Bot) runYtDlp(ctx context.Context, args []string, progress func(string)) (string, error) {
+	cmd := exec.CommandContext(ctx, b.cfg.YtDlp, args...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	errT := &tail{}
+	cmd.Stderr = errT
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	sc := bufio.NewScanner(stdout)
+	for sc.Scan() {
+		if s, ok := strings.CutPrefix(sc.Text(), "@@"); ok {
+			if t := progressText(s); t != "" {
+				progress(t)
+			}
+		}
+	}
+	err = cmd.Wait()
+	return string(errT.buf), err
+}
+
+func num(s string) float64 {
+	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil {
+		return 0
+	}
+	return f
+}
+
+// progressText: «downloaded|total|estimate|speed» → «45% из 30 МБ · 5.1 МБ/с».
+func progressText(s string) string {
+	p := strings.Split(s, "|")
+	if len(p) != 4 {
+		return ""
+	}
+	done, total, speed := num(p[0]), num(p[1]), num(p[3])
+	if total == 0 {
+		total = num(p[2])
+	}
+	var parts []string
+	if total > 0 {
+		if done >= total {
+			return T("собираю файл…", "putting the file together…")
+		}
+		parts = append(parts, fmt.Sprintf(T("%.0f%% из %.0f МБ", "%.0f%% of %.0f MB"), done*100/total, total/1e6))
+	}
+	if speed > 0 {
+		parts = append(parts, fmt.Sprintf(T("%.1f МБ/с", "%.1f MB/s"), speed/1e6))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func clearDir(dir string) {
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		os.RemoveAll(filepath.Join(dir, e.Name()))
+	}
+}
+
+func extOf(p string) string { return strings.ToLower(strings.TrimPrefix(filepath.Ext(p), ".")) }
+
+func collect(dir, ffmpeg string) ([]Item, error) {
+	byID := map[string]*ytInfo{}
+	if data, err := os.ReadFile(filepath.Join(dir, infoFile)); err == nil {
+		for _, line := range bytes.Split(data, []byte("\n")) {
+			var in ytInfo
+			if json.Unmarshal(line, &in) == nil && in.ID != "" {
+				byID[in.ID] = &in
+			}
+		}
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	stems := map[string]bool{}
+	for _, e := range ents {
+		n := e.Name()
+		if e.IsDir() || strings.HasPrefix(n, ".") || strings.HasSuffix(n, ".tg.jpg") {
+			continue
+		}
+		names = append(names, n)
+		if x := extOf(n); videoExt[x] || audioExt[x] {
+			stems[strings.TrimSuffix(n, filepath.Ext(n))] = true
+		}
+	}
+	sort.Strings(names)
+	var items []Item
+	for _, n := range names {
+		x := extOf(n)
+		stem := strings.TrimSuffix(n, filepath.Ext(n))
+		if imageExt[x] && stems[stem] {
+			continue // это обложка, а не отдельная картинка
+		}
+		it := Item{Path: filepath.Join(dir, n), Kind: "file", Title: stem}
+		if m := idInName.FindStringSubmatch(stem); m != nil {
+			if in := byID[m[1]]; in != nil {
+				it.Title = firstNonEmpty(in.Track, in.Title, stem)
+				it.Performer = firstNonEmpty(in.Artist, in.Uploader)
+				it.Duration = int(in.Duration)
+				it.Width, it.Height = in.Width, in.Height
+			}
+		}
+		switch {
+		case videoExt[x]:
+			it.Kind = "video"
+		case audioExt[x]:
+			it.Kind = "audio"
+		case imageExt[x]:
+			it.Kind = "photo"
+		}
+		if it.Kind == "video" || it.Kind == "audio" {
+			if th := filepath.Join(dir, stem+".jpg"); fileExists(th) {
+				it.Thumb = tgThumb(ffmpeg, th)
+			}
+		}
+		items = append(items, it)
+	}
+	if len(items) == 0 {
+		return nil, &Failed{T("Скачалось пусто: возможно, сайт отдал только превью.", "Nothing was downloaded: the site may have given only a preview.")}
+	}
+	return items, nil
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.Mode().IsRegular()
+}
+
+// tgThumb: Telegram берёт обложку только JPEG до 320 px и 200 КБ.
+func tgThumb(ffmpeg, src string) string {
+	dst := strings.TrimSuffix(src, ".jpg") + ".tg.jpg"
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, ffmpeg, "-v", "error", "-y", "-i", src,
+		"-vf", "scale=320:320:force_original_aspect_ratio=decrease", "-q:v", "5", dst)
+	if err := cmd.Run(); err != nil {
+		return ""
+	}
+	if st, err := os.Stat(dst); err != nil || st.Size() >= 200_000 {
+		return ""
+	}
+	return dst
+}

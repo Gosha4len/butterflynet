@@ -1,0 +1,103 @@
+# GHM Net
+
+Свой Telegram-бот, который качает по ссылке: YouTube, Instagram (рилсы, посты, карусели), Pinterest, SoundCloud и Spotify. Бот работает на твоём компьютере и отвечает только тебе.
+
+Кидаешь ссылку, бот показывает кнопки качества (720p, 1080p, MP3 320, оригинальный звук), выбираешь, получаешь файл.
+
+[English below](#english)
+
+> Только для личного использования и тестирования. Ты сам отвечаешь за то, что и откуда скачиваешь. Соблюдай правила сайтов и авторские права.
+
+## Установка
+
+Нужен Telegram и компьютер, который будет включён, пока ты пользуешься ботом: Linux (подойдёт Raspberry Pi), macOS или Windows.
+
+**Linux и macOS**, в терминале:
+
+```bash
+curl -fsSL https://github.com/OWNER/ghmnet/releases/latest/download/install.sh -o install.sh && sh install.sh
+```
+
+**Windows**, в PowerShell от имени администратора:
+
+```powershell
+irm https://github.com/OWNER/ghmnet/releases/latest/download/install.ps1 | iex
+```
+
+Дальше установщик всё объясняет сам:
+
+1. Выбираешь язык.
+2. Создаёшь бота в @BotFather по подсказкам на экране и вставляешь токен.
+3. Открываешь своего бота и нажимаешь «Старт». Так установщик узнаёт твой Telegram ID, вводить его не нужно.
+4. Установщик скачивает yt-dlp, deno и ffmpeg с их официальных страниц, сверяет контрольные суммы и ставит бота в автозапуск.
+
+Этой же командой бот обновляют, меняют токен, смотрят диагностику и удаляют.
+
+## Настройки в самом боте
+
+Хозяин пишет боту `/settings` и меняет кнопками:
+
+- имя, описание и аватарку бота;
+- язык (русский или английский);
+- кому ещё можно пользоваться ботом (выбрать человека из контактов);
+- самое высокое качество видео в кнопках.
+
+@адрес бота Telegram даёт менять только в @BotFather. Бот подскажет, где это.
+
+## Как это устроено
+
+- Одна программа на Go, без Python и сторонних библиотек в самом боте.
+- Качает [yt-dlp](https://github.com/yt-dlp/yt-dlp). Бот раз в день проверяет его обновления и ставит сам, потому что сайты часто меняются.
+- Spotify: бот берёт название и обложку со страницы Spotify, находит тот же трек на YouTube и присылает MP3 320 с тегами и обложкой. Аккаунт Spotify не нужен.
+- Telegram пускает от бота файлы до 50 МБ. Если файл больше, бот предложит качество пониже.
+
+## Безопасность
+
+- Токен хранится только на твоём компьютере, файл доступен только системе и боту. Бот не пишет токен в журнал.
+- Бот отвечает хозяину и тем, кого хозяин добавил. Остальных молча не замечает.
+- yt-dlp, deno и ffmpeg скачиваются только с официальных страниц релизов, каждая программа сверяется с контрольной суммой из того же релиза.
+- На Linux бот работает от отдельного пользователя без прав, в песочнице systemd, и не может ходить в домашнюю сеть, только в интернет.
+- Никаких серверов автора: всё общение идёт напрямую между твоим компьютером, Telegram и сайтами.
+
+## Где что лежит
+
+| Система | Программа и настройки | Автозапуск |
+|---|---|---|
+| Linux | `/opt/ghmnet`, `/etc/ghmnet`, `/var/lib/ghmnet` | systemd, `ghmnet.service` |
+| macOS | `~/Library/Application Support/GHMnet` | LaunchAgent, работает, пока ты вошёл в систему |
+| Windows | `C:\ProgramData\GHMnet` | Планировщик заданий, задача `GHMnet`, при включении компьютера |
+
+На Windows и macOS система может предупредить, что программа от неизвестного разработчика: у проекта нет платной подписи. Установщик проверяет контрольную сумму, а исходный код открыт.
+
+## Сборка
+
+```bash
+go test ./...
+scripts/release.sh v1.0.0 OWNER
+```
+
+---
+
+## English
+
+Your own Telegram bot that downloads by link: YouTube, Instagram (reels, posts, carousels), Pinterest, SoundCloud and Spotify. It runs on your computer and answers only you.
+
+> For personal use and testing only. You are responsible for what you download and from where. Respect site rules and copyright.
+
+**Linux and macOS:**
+
+```bash
+curl -fsSL https://github.com/OWNER/ghmnet/releases/latest/download/install.sh -o install.sh && sh install.sh
+```
+
+**Windows**, PowerShell as administrator:
+
+```powershell
+irm https://github.com/OWNER/ghmnet/releases/latest/download/install.ps1 | iex
+```
+
+The installer walks you through making the bot in @BotFather, finds your Telegram ID when you tap Start in your new bot, downloads yt-dlp, deno and ffmpeg from their official release pages with checksum checks, and starts the bot with the computer. Run the same command again to update, change the token, see diagnostics or remove it.
+
+The owner changes the bot name, description, avatar, language, access list and video quality from Telegram with `/settings`.
+
+License: MIT.

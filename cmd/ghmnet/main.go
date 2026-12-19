@@ -1,0 +1,110 @@
+// GHM Net: your own Telegram bot that downloads by link, running on your computer.
+//
+//	ghmnet                 the installer (menu: install, update, change token, diagnostics, remove)
+//	ghmnet --lang en       the installer in English without asking
+//	ghmnet run             the bot itself (the system starts it; you do not need to)
+//	ghmnet version
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/OWNER/ghmnet/internal/app"
+	"github.com/OWNER/ghmnet/internal/bot"
+	"github.com/OWNER/ghmnet/internal/config"
+	"github.com/OWNER/ghmnet/internal/ui"
+)
+
+func main() {
+	args := os.Args[1:]
+	if len(args) > 0 {
+		switch args[0] {
+		case "run":
+			os.Exit(runBot(args[1:]))
+		case "version", "--version", "-v":
+			fmt.Println("GHM Net", app.Version, runtime.GOOS+"/"+runtime.GOARCH)
+			return
+		case "help", "--help", "-h":
+			fmt.Println("ghmnet [--lang ru|en] [--no-anim]   installer\nghmnet run                          the bot (started by the system)\nghmnet version")
+			return
+		}
+	}
+	o := ui.Options{Lang: systemLang(), AskLang: true}
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--lang":
+			if i+1 < len(args) {
+				o.Lang, o.AskLang = args[i+1], false
+				i++
+			}
+		case "--no-anim":
+			o.NoAnim = true
+		}
+	}
+	if o.Lang != "en" {
+		o.Lang = "ru"
+	}
+	p := tea.NewProgram(ui.New(o))
+	m, err := p.Run()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if mm, ok := m.(ui.Model); ok && mm.Failed() {
+		os.Exit(1)
+	}
+}
+
+func systemLang() string {
+	for _, k := range []string{"GHMNET_LANG", "LC_ALL", "LC_MESSAGES", "LANG"} {
+		if v := os.Getenv(k); v != "" {
+			if strings.HasPrefix(strings.ToLower(v), "ru") {
+				return "ru"
+			}
+			return "en"
+		}
+	}
+	return "ru"
+}
+
+func runBot(args []string) int {
+	l, err := config.Detect()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--home" && i+1 < len(args) {
+			l = config.Home(args[i+1])
+			i++
+		}
+	}
+	l = config.FromEnv(l)
+	if runtime.GOOS == "windows" { // the task has no console: write the log to a file
+		p := filepath.Join(l.State, "ghmnet.log")
+		if st, err := os.Stat(p); err == nil && st.Size() > 5<<20 {
+			os.Rename(p, p+".1")
+		}
+		if f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			log.SetOutput(f)
+			defer f.Close()
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := bot.Run(ctx, l); err != nil {
+		log.Print(err)
+		return 1
+	}
+	return 0
+}

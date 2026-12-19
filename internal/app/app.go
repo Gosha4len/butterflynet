@@ -1,0 +1,342 @@
+// Package app holds what the installer does, without the screen: install, update, change the token,
+// remove, diagnostics. The screen (package ui) only asks questions and shows the steps.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"github.com/OWNER/ghmnet/internal/config"
+	"github.com/OWNER/ghmnet/internal/service"
+	"github.com/OWNER/ghmnet/internal/setup"
+	"github.com/OWNER/ghmnet/internal/tools"
+)
+
+// Version is set at build time: -ldflags "-X github.com/OWNER/ghmnet/internal/app.Version=v1.0.0".
+var Version = "dev"
+
+type State int
+
+const (
+	Waiting State = iota
+	Running
+	Done
+	Skipped
+	Failed
+)
+
+// Step is one line on the progress screen.
+type Step struct {
+	ID     string
+	RU, EN string
+	State  State
+	Note   string // e.g. "37% of 98 MB" or the error
+}
+
+// Event goes to the screen while work runs.
+type Event struct {
+	Index int
+	Step  Step
+}
+
+// Plan is what to install, gathered by the screen.
+type Plan struct {
+	Lang  string
+	Token string
+	Bot   *setup.BotInfo
+	Owner *setup.Person
+}
+
+func Layout() (config.Layout, error) { return config.Detect() }
+
+// Installed says whether GHM Net is already set up here.
+func Installed(l config.Layout) bool {
+	_, err := os.Stat(l.SettingsFile())
+	return err == nil || service.Installed()
+}
+
+// CheckNet: can we reach Telegram and GitHub at all?
+func CheckNet(ctx context.Context) error {
+	for _, host := range []string{"api.telegram.org:443", "github.com:443"} {
+		d := net.Dialer{Timeout: 8 * time.Second}
+		c, err := d.DialContext(ctx, "tcp", host)
+		if err != nil {
+			return fmt.Errorf("no connection to %s", host)
+		}
+		c.Close()
+	}
+	return nil
+}
+
+// copySelf puts this very program into the install folder (on update too).
+func copySelf(l config.Layout) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	self, _ = filepath.EvalSymlinks(self)
+	dst := l.Exe()
+	if abs, _ := filepath.Abs(dst); abs == self {
+		return nil
+	}
+	in, err := os.Open(self)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp := dst + ".new"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	out.Close()
+	if runtime.GOOS == "windows" {
+		os.Remove(dst + ".old")
+		os.Rename(dst, dst+".old") // a running .exe can be renamed, not overwritten
+	}
+	return os.Rename(tmp, dst)
+}
+
+type runner struct {
+	steps []Step
+	emit  func(Event)
+}
+
+func (r *runner) set(i int, st State, note string) {
+	r.steps[i].State, r.steps[i].Note = st, note
+	if r.emit != nil {
+		r.emit(Event{i, r.steps[i]})
+	}
+}
+
+// do runs step i; a failed step stops everything after it.
+func (r *runner) do(i int, f func() error) error {
+	r.set(i, Running, "")
+	if err := f(); err != nil {
+		r.set(i, Failed, err.Error())
+		return err
+	}
+	if r.steps[i].State == Running {
+		r.set(i, Done, "")
+	}
+	return nil
+}
+
+func toolProgress(r *runner, idx map[string]int) tools.Progress {
+	return func(tool string, done, total int64) {
+		i, ok := idx[tool]
+		if !ok {
+			i = idx["ffmpeg"]
+		}
+		note := fmt.Sprintf("%.0f MB", float64(done)/1e6)
+		if total > 0 {
+			note = fmt.Sprintf("%d%% · %.0f MB", done*100/total, float64(total)/1e6)
+		}
+		r.steps[i].Note = note
+		if r.emit != nil {
+			r.emit(Event{i, r.steps[i]})
+		}
+	}
+}
+
+// InstallSteps are shown before the work starts.
+func InstallSteps(update bool) []Step {
+	s := []Step{
+		{ID: "prepare", RU: "Папки и пользователь для бота", EN: "Folders and a user for the bot"},
+		{ID: "self", RU: "Программа GHM Net", EN: "The GHM Net program"},
+		{ID: "yt-dlp", RU: "yt-dlp (скачивает с сайтов)", EN: "yt-dlp (downloads from sites)"},
+		{ID: "deno", RU: "deno (нужен yt-dlp для YouTube)", EN: "deno (yt-dlp needs it for YouTube)"},
+		{ID: "ffmpeg", RU: "ffmpeg (склеивает видео и звук, делает MP3)", EN: "ffmpeg (joins video and audio, makes MP3)"},
+		{ID: "settings", RU: "Токен и настройки", EN: "Token and settings"},
+		{ID: "service", RU: "Автозапуск вместе с компьютером", EN: "Start together with the computer"},
+		{ID: "check", RU: "Проверка: бот запустился", EN: "Check: the bot started"},
+	}
+	if update {
+		s[5] = Step{ID: "settings", RU: "Настройки (остаются как были)", EN: "Settings (kept as they are)"}
+	}
+	return s
+}
+
+// Install does a fresh install (plan filled) or an update (plan nil: token and settings are kept).
+func Install(ctx context.Context, l config.Layout, p *Plan, emit func(Event)) error {
+	update := p == nil
+	r := &runner{steps: InstallSteps(update), emit: emit}
+	if err := r.do(0, func() error { return service.Prepare(l) }); err != nil {
+		return err
+	}
+	if err := r.do(1, func() error {
+		if update || service.Installed() {
+			service.Stop()
+		}
+		return copySelf(l)
+	}); err != nil {
+		return err
+	}
+	idx := map[string]int{"yt-dlp": 2, "deno": 3, "ffmpeg": 4, "ffprobe": 4}
+	var toolErr error
+	for _, i := range []int{2, 3, 4} {
+		r.set(i, Running, "")
+	}
+	tools.Install(ctx, l, false, toolProgress(r, idx), func(tool string, err error) {
+		i := idx[tool]
+		if err != nil {
+			r.set(i, Failed, err.Error())
+			if toolErr == nil {
+				toolErr = err
+			}
+			return
+		}
+		r.set(i, Done, versionNote(l, tool))
+	})
+	if toolErr != nil {
+		return toolErr
+	}
+	if err := r.do(5, func() error {
+		if update {
+			if _, err := config.LoadSettings(l.SettingsFile()); err != nil {
+				return errors.New("no settings from the old install: choose Install instead of Update")
+			}
+			return nil
+		}
+		if err := config.WriteToken(l.TokenFile(), p.Token); err != nil {
+			return err
+		}
+		s := &config.Settings{Lang: p.Lang, Owner: p.Owner.ID}
+		if old, err := config.LoadSettings(l.SettingsFile()); err == nil {
+			s.Allowed, s.MaxP, s.BotAPIURL = old.Allowed, old.MaxP, old.BotAPIURL // a reinstall keeps the people list
+		}
+		s.Defaults()
+		return config.SaveSettings(l.SettingsFile(), s)
+	}); err != nil {
+		return err
+	}
+	if !update {
+		setup.Profile(ctx, p.Token, "", "", p.Lang) // descriptions only; the name stays as made in @BotFather
+	}
+	if err := r.do(6, func() error {
+		if err := service.Own(l); err != nil {
+			return err
+		}
+		return service.Install(l)
+	}); err != nil {
+		return err
+	}
+	return r.do(7, func() error {
+		for i := 0; i < 15; i++ {
+			time.Sleep(time.Second)
+			if service.Running() && i >= 4 { // still running after a few seconds = it did not crash at start
+				return nil
+			}
+		}
+		if logs := service.Logs(l, 5); logs != "" {
+			return errors.New(logs)
+		}
+		return errors.New("the bot did not start")
+	})
+}
+
+func versionNote(l config.Layout, tool string) string {
+	st := tools.Load(l)
+	switch tool {
+	case "yt-dlp":
+		return st.YtDlp
+	case "deno":
+		return st.Deno
+	case "ffmpeg":
+		if st.FFmpeg == "system" {
+			return "system"
+		}
+	}
+	return ""
+}
+
+// ChangeToken writes a new token for the same owner and restarts the bot.
+func ChangeToken(l config.Layout, token string) error {
+	if err := config.WriteToken(l.TokenFile(), token); err != nil {
+		return err
+	}
+	if err := service.Own(l); err != nil {
+		return err
+	}
+	return service.Install(l)
+}
+
+func RemoveSteps() []Step {
+	return []Step{
+		{ID: "stop", RU: "Остановить бота и убрать автозапуск", EN: "Stop the bot and remove autostart"},
+		{ID: "files", RU: "Удалить программы, настройки и токен", EN: "Delete the programs, settings and token"},
+	}
+}
+
+// Remove takes GHM Net off this computer. The Telegram bot itself stays in @BotFather.
+func Remove(l config.Layout, emit func(Event)) error {
+	r := &runner{steps: RemoveSteps(), emit: emit}
+	if err := r.do(0, service.Remove); err != nil {
+		return err
+	}
+	return r.do(1, func() error {
+		var firstErr error
+		seen := map[string]bool{}
+		for _, d := range []string{l.Cache, l.State, l.Etc, l.App} {
+			if d == "" || seen[d] || d == "/" || len(d) < 8 {
+				continue
+			}
+			seen[d] = true
+			if err := os.RemoveAll(d); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		return firstErr
+	})
+}
+
+// Check is one line of diagnostics.
+type Check struct {
+	RU, EN string
+	OK     bool
+	Note   string
+}
+
+// Doctor looks at everything and changes nothing. It never shows the token.
+func Doctor(ctx context.Context, l config.Layout) ([]Check, string) {
+	var out []Check
+	add := func(ru, en string, ok bool, note string) { out = append(out, Check{ru, en, ok, note}) }
+	add("Версия GHM Net", "GHM Net version", true, Version+" · "+runtime.GOOS+"/"+runtime.GOARCH)
+	add("Автозапуск", "Autostart", service.Installed(), "")
+	add("Бот работает", "The bot is running", service.Running(), "")
+	st := tools.Load(l)
+	ready := tools.Ready(l)
+	add("yt-dlp", "yt-dlp", ready["yt-dlp"], st.YtDlp)
+	add("deno", "deno", ready["deno"], st.Deno)
+	add("ffmpeg", "ffmpeg", ready["ffmpeg"], st.FFmpegPath)
+	if st.CheckedAt > 0 {
+		add("Последняя проверка обновлений", "Last update check", time.Since(time.Unix(st.CheckedAt, 0)) < 72*time.Hour,
+			time.Unix(st.CheckedAt, 0).Format("2006-01-02 15:04"))
+	}
+	s, err := config.LoadSettings(l.SettingsFile())
+	add("Настройки", "Settings", err == nil && s.Owner != 0, "")
+	if err == nil {
+		add("Людей с доступом (кроме хозяина)", "People with access (besides the owner)", true, fmt.Sprint(len(s.Allowed)))
+	}
+	token, err := config.ReadToken(l.TokenFile())
+	if err != nil {
+		add("Токен", "Token", false, "")
+	} else if me, err := setup.CheckToken(ctx, token); err != nil {
+		add("Токен", "Token", false, err.Error())
+	} else {
+		add("Токен", "Token", true, "@"+me.Username)
+	}
+	add("Связь с Telegram и GitHub", "Connection to Telegram and GitHub", CheckNet(ctx) == nil, "")
+	return out, service.Logs(l, 15)
+}

@@ -1,0 +1,824 @@
+// Package ui is the installer screen in the terminal: start animation, language, menu,
+// making the bot in @BotFather step by step, finding the owner by /start, progress and result.
+package ui
+
+import (
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"time"
+	"unicode"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/OWNER/ghmnet/internal/app"
+	"github.com/OWNER/ghmnet/internal/config"
+	"github.com/OWNER/ghmnet/internal/service"
+	"github.com/OWNER/ghmnet/internal/setup"
+)
+
+type screen int
+
+const (
+	scIntro screen = iota
+	scLang
+	scMenu
+	scChecking
+	scToken
+	scOwner
+	scConfirm
+	scRunning
+	scResult
+	scDoctor
+	scRemove
+)
+
+type Options struct {
+	Lang    string // ru | en, from the system or --lang
+	AskLang bool
+	NoAnim  bool
+}
+
+type item struct {
+	id     string
+	ru, en string
+	dru    string
+	den    string
+}
+
+var menuItems = []item{
+	{"install", "Установить", "Install", "создать бота и поставить всё нужное", "make the bot and install everything"},
+	{"update", "Обновить", "Update", "свежие yt-dlp, deno, ffmpeg и эта программа, настройки остаются", "fresh yt-dlp, deno, ffmpeg and this program, settings stay"},
+	{"token", "Сменить токен", "Change the token", "если токен попал не туда или бот новый", "if the token leaked or the bot is new"},
+	{"doctor", "Диагностика", "Diagnostics", "посмотреть, что не так, ничего не меняя", "see what is wrong, changing nothing"},
+	{"remove", "Удалить", "Remove", "убрать GHM Net с этого компьютера", "take GHM Net off this computer"},
+}
+
+type Model struct {
+	opt    Options
+	lang   string
+	layout config.Layout
+	scr    screen
+	w, h   int
+	frame  int
+	cur    int
+	mode   string
+
+	installed bool
+	checkErr  string
+
+	input    []rune
+	inputErr string
+	checking bool
+	token    string
+	bot      *setup.BotInfo
+	owner    *setup.Person
+	cancel   context.CancelFunc
+
+	steps  []app.Step
+	events chan tea.Msg
+	err    error
+
+	doc     []app.Check
+	docLogs string
+	quit    bool
+}
+
+type tickMsg struct{}
+type checkedMsg struct{ err error }
+type tokenMsg struct {
+	bot *setup.BotInfo
+	err error
+}
+type ownerMsg struct {
+	p   *setup.Person
+	err error
+}
+type eventMsg app.Event
+type doneMsg struct{ err error }
+type doctorMsg struct {
+	checks []app.Check
+	logs   string
+}
+
+const introFrames = 30
+
+func New(o Options) Model {
+	l, _ := config.Detect()
+	m := Model{opt: o, lang: o.Lang, layout: l, scr: scIntro, w: 80, h: 24}
+	m.installed = app.Installed(l)
+	if o.NoAnim {
+		m.scr = m.afterIntro()
+	}
+	return m
+}
+
+func (m Model) afterIntro() screen {
+	if m.opt.AskLang {
+		return scLang
+	}
+	return scMenu
+}
+
+func tick() tea.Cmd {
+	return tea.Tick(55*time.Millisecond, func(time.Time) tea.Msg { return tickMsg{} })
+}
+
+func listen(ch chan tea.Msg) tea.Cmd { return func() tea.Msg { return <-ch } }
+
+func (m Model) Init() tea.Cmd { return tick() }
+
+func (m Model) s(ru, en string) string {
+	if m.lang == "en" {
+		return en
+	}
+	return ru
+}
+
+// ---------- updates ----------
+
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w, m.h = msg.Width, msg.Height
+	case tickMsg:
+		m.frame++
+		if m.scr == scIntro && m.frame >= introFrames {
+			m.scr = m.afterIntro()
+		}
+		return m, tick()
+	case checkedMsg:
+		if msg.err != nil {
+			m.checkErr = msg.err.Error()
+			return m, nil
+		}
+		return m.afterChecks()
+	case tokenMsg:
+		m.checking = false
+		if msg.err != nil {
+			if msg.err.Error() == "bad token" {
+				m.inputErr = m.s("Telegram не знает такой токен. Скопируй его из @BotFather целиком.", "Telegram does not know this token. Copy all of it from @BotFather.")
+			} else {
+				m.inputErr = msg.err.Error()
+			}
+			return m, nil
+		}
+		m.token, m.bot, m.input, m.inputErr = string(m.input), msg.bot, nil, ""
+		if m.mode == "token" {
+			return m.startRun()
+		}
+		return m.waitOwner()
+	case ownerMsg:
+		if msg.err != nil {
+			if msg.err != context.Canceled {
+				m.inputErr = msg.err.Error()
+			}
+			return m, nil
+		}
+		m.owner = msg.p
+		return m, nil
+	case eventMsg:
+		if msg.Index < len(m.steps) {
+			m.steps[msg.Index] = msg.Step
+		}
+		return m, listen(m.events)
+	case doneMsg:
+		m.err = msg.err
+		m.scr = scResult
+		m.installed = app.Installed(m.layout)
+		return m, nil
+	case doctorMsg:
+		m.doc, m.docLogs = msg.checks, msg.logs
+		return m, nil
+	case tea.PasteMsg:
+		if m.scr == scToken && !m.checking {
+			m.input = append(m.input, []rune(strings.TrimSpace(msg.Content))...)
+			m.inputErr = ""
+		}
+		return m, nil
+	case tea.KeyPressMsg:
+		return m.key(msg)
+	}
+	return m, nil
+}
+
+func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	key := k.String()
+	if key == "ctrl+c" {
+		if m.cancel != nil {
+			m.cancel()
+		}
+		if m.scr == scRunning {
+			return m, nil // never leave half way
+		}
+		m.quit = true
+		return m, tea.Quit
+	}
+	switch m.scr {
+	case scIntro:
+		m.scr = m.afterIntro()
+	case scLang:
+		switch key {
+		case "up", "down", "k", "j", "tab":
+			m.cur = 1 - m.cur
+		case "1":
+			m.lang, m.scr, m.cur = "ru", scMenu, 0
+		case "2":
+			m.lang, m.scr, m.cur = "en", scMenu, 0
+		case "enter":
+			m.lang = []string{"ru", "en"}[m.cur]
+			m.scr, m.cur = scMenu, 0
+			if m.installed {
+				m.cur = 1
+			}
+		case "q", "esc":
+			m.quit = true
+			return m, tea.Quit
+		}
+	case scMenu:
+		switch key {
+		case "up", "k":
+			m.cur = (m.cur + len(menuItems) - 1) % len(menuItems)
+		case "down", "j":
+			m.cur = (m.cur + 1) % len(menuItems)
+		case "enter":
+			return m.choose(menuItems[m.cur].id)
+		case "q", "esc":
+			m.quit = true
+			return m, tea.Quit
+		default:
+			if len(key) == 1 && key[0] >= '1' && int(key[0]-'1') < len(menuItems) {
+				return m.choose(menuItems[key[0]-'1'].id)
+			}
+		}
+	case scChecking:
+		if key == "esc" || key == "q" || key == "enter" {
+			m.scr, m.checkErr = scMenu, ""
+		}
+	case scToken:
+		if m.checking {
+			return m, nil
+		}
+		switch key {
+		case "esc":
+			m.scr, m.input, m.inputErr = scMenu, nil, ""
+		case "enter":
+			t := strings.TrimSpace(string(m.input))
+			if !config.LooksLikeToken(t) {
+				m.inputErr = m.s("Это не похоже на токен. Он выглядит так: 123456789:AAH…, около 46 знаков.", "This does not look like a token. It looks like 123456789:AAH…, about 46 characters.")
+				return m, nil
+			}
+			m.input, m.checking, m.inputErr = []rune(t), true, ""
+			return m, func() tea.Msg {
+				b, err := setup.CheckToken(context.Background(), t)
+				return tokenMsg{b, err}
+			}
+		case "backspace":
+			if len(m.input) > 0 {
+				m.input = m.input[:len(m.input)-1]
+			}
+		case "ctrl+u":
+			m.input = nil
+		default:
+			if t := k.Text; t != "" {
+				for _, r := range t {
+					if unicode.IsPrint(r) && !unicode.IsSpace(r) {
+						m.input = append(m.input, r)
+					}
+				}
+				m.inputErr = ""
+			}
+		}
+	case scOwner:
+		switch {
+		case key == "esc":
+			if m.cancel != nil {
+				m.cancel()
+			}
+			m.scr, m.owner = scToken, nil
+		case m.owner != nil && (key == "enter" || key == "y"):
+			setup.Say(context.Background(), m.token, m.owner.Chat, m.s(
+				"👋 Нашёл тебя. Заканчиваю установку на компьютере, через минуту можно кидать ссылки.",
+				"👋 Found you. Finishing the install on the computer, in a minute you can send links."))
+			m.scr = scConfirm
+		case m.owner != nil && key == "n":
+			m.owner = nil
+			return m.waitOwner()
+		}
+	case scConfirm:
+		switch key {
+		case "enter", "y":
+			return m.startRun()
+		case "esc", "n", "q":
+			m.scr = scMenu
+		}
+	case scRemove:
+		switch key {
+		case "y":
+			return m.startRun()
+		case "n", "esc", "q", "enter":
+			m.scr = scMenu
+		}
+	case scResult, scDoctor:
+		switch key {
+		case "q", "esc":
+			m.quit = true
+			return m, tea.Quit
+		case "enter", "m":
+			m.scr, m.cur, m.err = scMenu, 0, nil
+		}
+	}
+	return m, nil
+}
+
+func (m Model) choose(id string) (tea.Model, tea.Cmd) {
+	m.mode, m.checkErr, m.err = id, "", nil
+	switch id {
+	case "doctor":
+		m.scr, m.doc, m.docLogs = scDoctor, nil, ""
+		l := m.layout
+		return m, func() tea.Msg {
+			c, logs := app.Doctor(context.Background(), l)
+			return doctorMsg{c, logs}
+		}
+	case "remove":
+		if err := service.Supported(); err != nil {
+			m.scr, m.checkErr = scChecking, err.Error()
+			return m, nil
+		}
+		m.scr = scRemove
+		return m, nil
+	}
+	m.scr = scChecking
+	return m, func() tea.Msg {
+		if err := service.Supported(); err != nil {
+			return checkedMsg{err}
+		}
+		if id == "install" && app.Installed(m.layout) {
+			service.Stop() // the running bot would take the /start meant for the installer
+		}
+		if (id == "update" || id == "token") && !app.Installed(m.layout) {
+			return checkedMsg{fmt.Errorf("%s", m.s("GHM Net здесь ещё не установлен, выбери «Установить».", "GHM Net is not installed here yet, choose Install."))}
+		}
+		return checkedMsg{app.CheckNet(context.Background())}
+	}
+}
+
+func (m Model) afterChecks() (tea.Model, tea.Cmd) {
+	switch m.mode {
+	case "update":
+		return m.startRun()
+	default: // install, token
+		m.scr, m.input, m.inputErr = scToken, nil, ""
+	}
+	return m, nil
+}
+
+func (m Model) waitOwner() (tea.Model, tea.Cmd) {
+	m.scr, m.owner, m.inputErr = scOwner, nil, ""
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
+	token := m.token
+	return m, func() tea.Msg {
+		p, err := setup.WaitForStart(ctx, token)
+		return ownerMsg{p, err}
+	}
+}
+
+func (m Model) startRun() (tea.Model, tea.Cmd) {
+	m.scr = scRunning
+	m.events = make(chan tea.Msg, 64)
+	ch, l := m.events, m.layout
+	emit := func(e app.Event) { ch <- eventMsg(e) }
+	var work func() error
+	switch m.mode {
+	case "install":
+		m.steps = app.InstallSteps(false)
+		plan := &app.Plan{Lang: m.lang, Token: m.token, Bot: m.bot, Owner: m.owner}
+		work = func() error { return app.Install(context.Background(), l, plan, emit) }
+	case "update":
+		m.steps = app.InstallSteps(true)
+		work = func() error { return app.Install(context.Background(), l, nil, emit) }
+	case "token":
+		m.steps = []app.Step{{ID: "token", RU: "Новый токен и перезапуск бота", EN: "New token and bot restart"}}
+		token := m.token
+		work = func() error {
+			emit(app.Event{Index: 0, Step: app.Step{RU: m.steps[0].RU, EN: m.steps[0].EN, State: app.Running}})
+			err := app.ChangeToken(l, token)
+			st := app.Done
+			if err != nil {
+				st = app.Failed
+			}
+			emit(app.Event{Index: 0, Step: app.Step{RU: m.steps[0].RU, EN: m.steps[0].EN, State: st}})
+			return err
+		}
+	case "remove":
+		m.steps = app.RemoveSteps()
+		work = func() error { return app.Remove(l, emit) }
+	}
+	go func() { ch <- doneMsg{work()} }()
+	return m, listen(ch)
+}
+
+// Failed tells main whether to exit with an error code.
+func (m Model) Failed() bool { return m.err != nil }
+
+// ---------- look ----------
+
+var (
+	cAccent = lipgloss.Color("#5FD3BC")
+	cDim    = lipgloss.Color("#6B7280")
+	cOK     = lipgloss.Color("#4ADE80")
+	cBad    = lipgloss.Color("#F87171")
+	cCode   = lipgloss.Color("#2F5E57")
+	cLink   = lipgloss.Color("#7DB8FF")
+
+	stTitle = lipgloss.NewStyle().Foreground(cAccent).Bold(true)
+	stDim   = lipgloss.NewStyle().Foreground(cDim)
+	stSel   = lipgloss.NewStyle().Foreground(cAccent).Bold(true)
+	stOK    = lipgloss.NewStyle().Foreground(cOK)
+	stBad   = lipgloss.NewStyle().Foreground(cBad).Bold(true)
+	stCode  = lipgloss.NewStyle().Foreground(cCode)
+	stLink  = lipgloss.NewStyle().Foreground(cLink).Underline(true)
+	stBox   = lipgloss.NewStyle().Padding(1, 3)
+)
+
+var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+func (m Model) spin() string { return stSel.Render(spinner[m.frame%len(spinner)]) }
+
+// link is clickable in terminals that understand OSC 8; others show the plain address.
+func link(url string) string {
+	return "\x1b]8;;" + url + "\x1b\\" + stLink.Render(url) + "\x1b]8;;\x1b\\"
+}
+
+func (m Model) View() tea.View {
+	var body string
+	switch m.scr {
+	case scIntro:
+		body = m.viewIntro()
+	case scLang:
+		body = m.viewLang()
+	case scMenu:
+		body = m.viewMenu()
+	case scChecking:
+		body = m.viewChecking()
+	case scToken:
+		body = m.viewToken()
+	case scOwner:
+		body = m.viewOwner()
+	case scConfirm:
+		body = m.viewConfirm()
+	case scRunning:
+		body = m.viewRunning()
+	case scResult:
+		body = m.viewResult()
+	case scDoctor:
+		body = m.viewDoctor()
+	case scRemove:
+		body = m.viewRemove()
+	}
+	v := tea.NewView(body)
+	v.AltScreen = true
+	return v
+}
+
+func (m Model) header() string {
+	return stTitle.Render("GHM Net") + stDim.Render("  "+app.Version)
+}
+
+// The intro: lines of what a downloader prints run across the screen while the name is typed in the middle.
+var codeWords = []string{"[youtube]", "[instagram]", "[soundcloud]", "[pinterest]", "format=137+140", "1080p", "720p", "avc1", "opus", "m4a",
+	"320k", "frag", "merge", "ffmpeg", "mp4", "-x", "--audio-quality", "dash", "hls", "itag=251", "id3v2", "cover", "eta", "MiB/s"}
+
+func (m Model) viewIntro() string {
+	lines := m.h - 2
+	if lines < 6 {
+		lines = 6
+	}
+	r := rand.New(rand.NewPCG(uint64(m.frame/2), 11))
+	var b strings.Builder
+	name := "GHM Net"
+	shown := m.frame * len(name) / (introFrames - 10)
+	if shown > len(name) {
+		shown = len(name)
+	}
+	mid := lines / 2
+	for i := 0; i < lines; i++ {
+		switch i {
+		case mid:
+			title := stTitle.Render(name[:shown])
+			if shown < len(name) && m.frame%2 == 0 {
+				title += stTitle.Render("▌")
+			}
+			b.WriteString(lipgloss.PlaceHorizontal(m.w, lipgloss.Center, title))
+		case mid + 1:
+			if shown == len(name) {
+				b.WriteString(lipgloss.PlaceHorizontal(m.w, lipgloss.Center, stDim.Render(m.s("кидаешь ссылку, получаешь файл", "send a link, get the file"))))
+			}
+		default:
+			var l strings.Builder
+			for l.Len() < m.w-12 {
+				fmt.Fprintf(&l, "%s %d%% ", codeWords[r.IntN(len(codeWords))], r.IntN(100))
+			}
+			s := l.String()
+			if len(s) > m.w-2 && m.w > 4 {
+				s = s[:m.w-2]
+			}
+			b.WriteString(stCode.Render(s))
+		}
+		b.WriteByte('\n')
+	}
+	b.WriteString(stDim.Render(m.s("любая клавиша - пропустить", "any key - skip")))
+	return b.String()
+}
+
+func (m Model) item(sel bool, text, detail string) string {
+	if sel {
+		return fmt.Sprintf(" %s %s  %s\n", stSel.Render("›"), stSel.Render(text), stDim.Render(detail))
+	}
+	return fmt.Sprintf("   %s\n", text)
+}
+
+// viewLang speaks both languages: the person may not read the one the system picked.
+func (m Model) viewLang() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	b.WriteString("Выбери язык установки и бота.\n")
+	b.WriteString(stDim.Render("Choose the language of the installer and the bot.") + "\n\n")
+	for i, n := range []string{"Русский", "English"} {
+		b.WriteString(m.item(i == m.cur, fmt.Sprintf("%d  %s", i+1, n), ""))
+	}
+	b.WriteString("\n" + stDim.Render("↑/↓ · Enter - дальше / continue · q - выход / quit"))
+	return stBox.Render(b.String())
+}
+
+func (m Model) viewMenu() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	if m.installed {
+		b.WriteString(m.s("GHM Net уже стоит на этом компьютере.", "GHM Net is already on this computer.") + "\n\n")
+	} else {
+		b.WriteString(m.s("Свой Telegram-бот, который качает по ссылке:\nYouTube, Instagram, Pinterest, SoundCloud, Spotify.\nРаботает на этом компьютере и отвечает только тебе.",
+			"Your own Telegram bot that downloads by link:\nYouTube, Instagram, Pinterest, SoundCloud, Spotify.\nIt runs on this computer and answers only you.") + "\n\n")
+	}
+	for i, it := range menuItems {
+		b.WriteString(m.item(i == m.cur, fmt.Sprintf("%d  %s", i+1, m.s(it.ru, it.en)), m.s(it.dru, it.den)))
+	}
+	b.WriteString("\n" + stDim.Render(m.s("↑/↓ · Enter - выбрать · q - выход", "↑/↓ · Enter - choose · q - quit")))
+	b.WriteString("\n" + stDim.Render(m.s("Только для личного использования и тестирования.", "For personal use and testing only.")))
+	return stBox.Render(b.String())
+}
+
+func (m Model) viewChecking() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	if m.checkErr == "" {
+		b.WriteString(m.spin() + " " + m.s("Проверяю систему и связь…", "Checking the system and the connection…"))
+		return stBox.Render(b.String())
+	}
+	b.WriteString(stBad.Render("✗ ") + translateErr(m.lang, m.checkErr) + "\n\n")
+	b.WriteString(stDim.Render(m.s("Enter - назад в меню", "Enter - back to the menu")))
+	return stBox.Render(b.String())
+}
+
+func translateErr(lang, s string) string {
+	if lang == "en" {
+		return s
+	}
+	ru := map[string]string{
+		"run it with sudo":                          "Запусти с sudo: установка ставит службу для всей системы.",
+		"this Linux has no systemd":                 "В этом Linux нет systemd, автозапуск поставить некуда.",
+		"on macOS run it without sudo, as yourself": "На macOS запускай без sudo, от своего имени.",
+		"open PowerShell as administrator":          "Открой PowerShell от имени администратора.",
+	}
+	if r, ok := ru[s]; ok {
+		return r
+	}
+	if strings.HasPrefix(s, "no connection to ") {
+		return "Нет связи с " + strings.TrimPrefix(s, "no connection to ") + ". Проверь интернет."
+	}
+	return s
+}
+
+func (m Model) viewToken() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	if m.mode == "token" {
+		b.WriteString(stTitle.Render(m.s("Новый токен", "New token")) + "\n\n")
+		b.WriteString(m.s("В @BotFather: /mybots → твой бот → API Token → Revoke current token.\nСкопируй новый и вставь сюда.",
+			"In @BotFather: /mybots → your bot → API Token → Revoke current token.\nCopy the new one and paste it here.") + "\n")
+		b.WriteString("  " + link(setup.BotFather) + "\n\n")
+	} else {
+		b.WriteString(stTitle.Render(m.s("Шаг 1 из 2 · создаём бота", "Step 1 of 2 · making the bot")) + "\n\n")
+		b.WriteString(m.s("Ботов в Telegram делает официальный бот @BotFather. Это минута:", "Telegram bots are made by the official @BotFather bot. It takes a minute:") + "\n\n")
+		steps := []string{
+			m.s("Открой @BotFather в Telegram и нажми «Старт»:", "Open @BotFather in Telegram and tap Start:") + "\n     " + link(setup.BotFather),
+			m.s("Отправь ему /newbot (или нажми Open → Create a new bot).", "Send it /newbot (or tap Open → Create a new bot)."),
+			m.s("Имя: любое, например «Моя качалка». Потом его можно поменять в самом боте.", "Name: anything, like \"My downloader\". You can change it later in the bot itself."),
+			m.s("Адрес: латиницей, в конце обязательно bot, например vasya_kachalka_bot.", "Address: Latin letters, must end in bot, like jane_downloader_bot."),
+			m.s("BotFather ответит сообщением с токеном: строка вида 123456789:AAH… Скопируй её.", "BotFather replies with a token: a line like 123456789:AAH… Copy it."),
+		}
+		for i, s := range steps {
+			fmt.Fprintf(&b, "  %s %s\n", stSel.Render(fmt.Sprintf("%d.", i+1)), s)
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString(m.s("Вставь токен:", "Paste the token:") + "\n")
+	b.WriteString("  " + stSel.Render("› ") + maskToken(string(m.input)))
+	if !m.checking && m.frame%16 < 8 {
+		b.WriteString(stSel.Render("▌"))
+	}
+	b.WriteString("\n")
+	switch {
+	case m.checking:
+		b.WriteString("\n" + m.spin() + " " + m.s("Спрашиваю Telegram…", "Asking Telegram…") + "\n")
+	case m.inputErr != "":
+		b.WriteString("\n" + stBad.Render("✗ ") + m.inputErr + "\n")
+	}
+	b.WriteString("\n" + stDim.Render(m.s("Токен как пароль от бота: никому его не показывай. Он хранится только на этом компьютере.",
+		"The token is the bot's password: never show it to anyone. It is kept only on this computer.")))
+	b.WriteString("\n" + stDim.Render(m.s("Enter - дальше · Esc - назад · Ctrl+U - стереть", "Enter - continue · Esc - back · Ctrl+U - clear")))
+	return stBox.Render(b.String())
+}
+
+// maskToken shows the bot number and hides the secret part.
+func maskToken(t string) string {
+	id, rest, ok := strings.Cut(t, ":")
+	if !ok {
+		return t
+	}
+	n := len([]rune(rest))
+	if n > 40 {
+		n = 40
+	}
+	return id + ":" + strings.Repeat("•", n)
+}
+
+func (m Model) viewOwner() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	b.WriteString(stTitle.Render(m.s("Шаг 2 из 2 · кто хозяин", "Step 2 of 2 · who is the owner")) + "\n\n")
+	b.WriteString(stOK.Render("✓ ") + m.s("Бот найден: ", "Bot found: ") + stSel.Render(m.bot.FirstName) + " @" + m.bot.Username + "\n\n")
+	if m.owner == nil {
+		b.WriteString(m.s("Открой своего бота и нажми «Старт» (или отправь /start):", "Open your bot and tap Start (or send /start):") + "\n")
+		b.WriteString("  " + link("https://t.me/"+m.bot.Username) + "\n\n")
+		b.WriteString(m.s("Так я узнаю твой Telegram ID, вводить его не нужно.\nБот будет отвечать только тебе.", "This is how I learn your Telegram ID, no need to type it.\nThe bot will answer only you.") + "\n\n")
+		if m.inputErr != "" {
+			b.WriteString(stBad.Render("✗ ") + m.inputErr + "\n\n")
+		} else {
+			b.WriteString(m.spin() + " " + m.s("Жду «Старт»…", "Waiting for Start…") + "\n\n")
+		}
+		b.WriteString(stDim.Render(m.s("Esc - назад", "Esc - back")))
+		return stBox.Render(b.String())
+	}
+	who := m.owner.FirstName
+	if m.owner.Username != "" {
+		who += " @" + m.owner.Username
+	}
+	b.WriteString(m.s("«Старт» нажал: ", "Start was tapped by: ") + stSel.Render(who) + stDim.Render(fmt.Sprintf("  (ID %d)", m.owner.ID)) + "\n\n")
+	b.WriteString(m.s("Это ты?", "Is this you?") + "\n\n")
+	b.WriteString(stDim.Render(m.s("Enter - да, это я · n - нет, ждать другого · Esc - назад", "Enter - yes, it is me · n - no, wait for another · Esc - back")))
+	return stBox.Render(b.String())
+}
+
+func (m Model) viewConfirm() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	b.WriteString(stTitle.Render(m.s("Всё готово к установке", "Ready to install")) + "\n\n")
+	l := m.layout
+	rows := [][2]string{
+		{m.s("Бот", "Bot"), "@" + m.bot.Username},
+		{m.s("Хозяин", "Owner"), fmt.Sprintf("%s (ID %d)", m.owner.FirstName, m.owner.ID)},
+		{m.s("Язык бота", "Bot language"), map[string]string{"ru": "Русский", "en": "English"}[m.lang]},
+		{m.s("Программа", "Program"), l.App},
+		{m.s("Настройки", "Settings"), l.State},
+	}
+	for _, r := range rows {
+		fmt.Fprintf(&b, "  %-12s %s\n", stDim.Render(r[0]), r[1])
+	}
+	b.WriteString("\n" + m.s("Скачаю с официальных страниц и сверю контрольные суммы:\n  yt-dlp, deno, ffmpeg (около 200 МБ)", "I will download from the official pages and check the sums:\n  yt-dlp, deno, ffmpeg (about 200 MB)") + "\n")
+	b.WriteString(m.s("Бот запустится сам и будет включаться вместе с компьютером.", "The bot will start by itself and come up with the computer.") + "\n\n")
+	b.WriteString(stDim.Render(m.s("Enter - установить · Esc - отмена", "Enter - install · Esc - cancel")))
+	return stBox.Render(b.String())
+}
+
+func (m Model) viewRemove() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	b.WriteString(stBad.Render(m.s("Удалить GHM Net с этого компьютера?", "Remove GHM Net from this computer?")) + "\n\n")
+	b.WriteString(m.s("Остановлю бота, уберу автозапуск, удалю программы, настройки и токен.\nСам бот в Telegram останется: удалить его можно в @BotFather командой /deletebot.",
+		"I will stop the bot, remove autostart, delete the programs, settings and token.\nThe Telegram bot itself stays: delete it in @BotFather with /deletebot.") + "\n\n")
+	b.WriteString(stDim.Render(m.s("y - удалить · n - назад", "y - remove · n - back")))
+	return stBox.Render(b.String())
+}
+
+func (m Model) viewRunning() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	title := m.s("Идёт установка, подожди", "Installing, please wait")
+	switch m.mode {
+	case "remove":
+		title = m.s("Удаляю", "Removing")
+	case "update":
+		title = m.s("Обновляю", "Updating")
+	}
+	fmt.Fprintf(&b, "%s %s\n\n", m.spin(), title)
+	for _, s := range m.steps {
+		b.WriteString(m.stepLine(s) + "\n")
+	}
+	return stBox.Render(b.String())
+}
+
+func (m Model) stepLine(s app.Step) string {
+	name := m.s(s.RU, s.EN)
+	note := ""
+	if s.Note != "" {
+		note = "  " + stDim.Render(firstLine(s.Note, 60))
+	}
+	switch s.State {
+	case app.Running:
+		return fmt.Sprintf(" %s %s%s", m.spin(), name, note)
+	case app.Done:
+		return fmt.Sprintf(" %s %s%s", stOK.Render("✓"), name, note)
+	case app.Skipped:
+		return fmt.Sprintf(" %s %s", stDim.Render("·"), stDim.Render(name))
+	case app.Failed:
+		return fmt.Sprintf(" %s %s", stBad.Render("✗"), name)
+	}
+	return fmt.Sprintf("   %s", stDim.Render(name))
+}
+
+func firstLine(s string, n int) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if r := []rune(s); len(r) > n {
+		s = string(r[:n]) + "…"
+	}
+	return s
+}
+
+func (m Model) viewResult() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	for _, s := range m.steps {
+		b.WriteString(m.stepLine(s) + "\n")
+	}
+	b.WriteString("\n")
+	if m.err != nil {
+		b.WriteString(stBad.Render(m.s("Не получилось.", "It did not work.")) + "\n\n")
+		for _, s := range m.steps {
+			if s.State == app.Failed && s.Note != "" {
+				b.WriteString(s.Note + "\n")
+			}
+		}
+		b.WriteString("\n" + m.s("Запусти эту же команду ещё раз: готовые шаги повторно не делаются.\nЕсли не помогло, выбери «Диагностика».",
+			"Run the same command again: finished steps are not redone.\nIf that does not help, choose Diagnostics.") + "\n\n")
+	} else {
+		switch m.mode {
+		case "install":
+			b.WriteString(stOK.Render(m.s("Готово! Бот работает.", "Done! The bot is running.")) + "\n\n")
+			b.WriteString(m.s("Кидай ему ссылки:", "Send it links:") + "  " + link("https://t.me/"+m.bot.Username) + "\n\n")
+			b.WriteString(m.s("Имя, описание, аватарку, язык и кому ещё можно пользоваться,\nменяй прямо в боте: команда /settings.",
+				"Change the name, description, avatar, language and who else may use it\nright in the bot: the /settings command.") + "\n")
+			b.WriteString(m.s("yt-dlp бот обновляет сам. Для обновления всего остального или удаления\nзапусти эту же команду ещё раз.",
+				"The bot updates yt-dlp by itself. To update everything else or remove it,\nrun the same command again.") + "\n\n")
+		case "update":
+			b.WriteString(stOK.Render(m.s("Обновлено, бот перезапущен.", "Updated, the bot restarted.")) + "\n\n")
+		case "token":
+			b.WriteString(stOK.Render(m.s("Токен заменён, бот перезапущен.", "The token is replaced, the bot restarted.")) + "\n\n")
+		case "remove":
+			b.WriteString(stOK.Render(m.s("GHM Net удалён с этого компьютера.", "GHM Net is removed from this computer.")) + "\n\n")
+		}
+	}
+	b.WriteString(stDim.Render(m.s("Enter - меню · q - выход", "Enter - menu · q - quit")))
+	return stBox.Render(b.String())
+}
+
+func (m Model) viewDoctor() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	b.WriteString(stTitle.Render(m.s("Диагностика", "Diagnostics")) + stDim.Render(m.s("  ничего не меняет, токен не показывает", "  changes nothing, never shows the token")) + "\n\n")
+	if m.doc == nil {
+		b.WriteString(m.spin() + " " + m.s("Смотрю…", "Looking…"))
+		return stBox.Render(b.String())
+	}
+	for _, c := range m.doc {
+		mark := stOK.Render("✓")
+		if !c.OK {
+			mark = stBad.Render("✗")
+		}
+		fmt.Fprintf(&b, " %s %s  %s\n", mark, m.s(c.RU, c.EN), stDim.Render(firstLine(c.Note, 50)))
+	}
+	if m.docLogs != "" {
+		b.WriteString("\n" + stDim.Render(m.s("Последние строки журнала бота:", "Last lines of the bot log:")) + "\n")
+		for _, l := range strings.Split(m.docLogs, "\n") {
+			b.WriteString(stDim.Render("  "+firstLine(l, m.w-10)) + "\n")
+		}
+	}
+	b.WriteString("\n" + stDim.Render(m.s("Enter - меню · q - выход", "Enter - menu · q - quit")))
+	return stBox.Render(b.String())
+}
