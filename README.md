@@ -1,6 +1,6 @@
 # GHM Net
 
-Свой Telegram-бот, который качает по ссылке: YouTube, Instagram (рилсы, посты, карусели), TikTok, VK Видео, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify и Яндекс Музыка. Бот работает на твоём компьютере, а кто им пользуется, решаешь ты.
+Свой Telegram-бот, который качает по ссылке: YouTube, Instagram (рилсы, посты, карусели), TikTok, VK Видео, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify, Apple Music, Deezer, Шазам и Яндекс Музыка. Бот работает на твоём компьютере, а кто им пользуется, решаешь ты.
 
 Сайта нет в списке? Всё равно кидай ссылку: бот качает через [yt-dlp](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md), а он знает больше тысячи сайтов.
 
@@ -52,7 +52,9 @@ irm https://github.com/OWNER/ghmnet/releases/latest/download/install.ps1 | iex
 
 - Одна программа на Go, без Python и сторонних библиотек в самом боте.
 - Качает [yt-dlp](https://github.com/yt-dlp/yt-dlp). Бот раз в день проверяет его обновления и ставит сам, потому что сайты часто меняются.
-- Spotify: бот берёт название и обложку со страницы Spotify, находит тот же трек на YouTube и присылает MP3 320 с тегами и обложкой. Аккаунт Spotify не нужен.
+- Музыка: ссылки Spotify, Apple Music, Deezer, Шазама и Яндекс Музыки, треки, альбомы и плейлисты. Бот берёт название, исполнителя, длительность и обложку из открытых данных площадки, ищет трек одновременно на YouTube и SoundCloud и присылает MP3 320 с тегами и обложкой. Аккаунты не нужны.
+- Можно просто написать название: `Скриптонит - Положение`. Или поделиться треком из приложения Шазам.
+- Если трек не нашёлся нигде, бот так и скажет и даст кнопку, чтобы открыть его на исходной площадке.
 - Ссылку, скопированную из поиска Яндекса или Google, бот разворачивает сам: если внутри YouTube или другой сайт, качает оттуда.
 - Яндекс Музыка открывается только в России и некоторых странах СНГ. Из других стран бот честно скажет, что она недоступна.
 - Telegram пускает от бота файлы до 50 МБ. Если файл больше, бот предложит качество пониже.
@@ -86,7 +88,7 @@ scripts/release.sh v1.0.0 OWNER
 
 ## English
 
-Your own Telegram bot that downloads by link: YouTube, Instagram (reels, posts, carousels), TikTok, VK Video, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify and Yandex Music, plus over a thousand more sites through yt-dlp. It runs on your computer, and you decide who may use it: only you, you and a list of people with your own notes, or everyone.
+Your own Telegram bot that downloads by link: YouTube, Instagram (reels, posts, carousels), TikTok, VK Video, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify, Apple Music, Deezer, Shazam and Yandex Music, plus over a thousand more sites through yt-dlp. It runs on your computer, and you decide who may use it: only you, you and a list of people with your own notes, or everyone.
 
 > For personal use and testing only : )
 > You are responsible for what you download and from where. Respect site rules and copyright.

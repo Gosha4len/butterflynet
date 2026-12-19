@@ -279,6 +279,9 @@ func (b *Bot) probe(ctx context.Context, link string) (*Probe, error) {
 	if isSpotify(link) {
 		return b.probeSpotify(ctx, link)
 	}
+	if s := musicService(link); s != "" {
+		return b.probeMusic(ctx, link, s)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	var lastErr string

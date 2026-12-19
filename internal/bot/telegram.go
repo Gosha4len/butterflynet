@@ -72,7 +72,8 @@ type Update struct {
 
 type Button struct {
 	Text string `json:"text"`
-	Data string `json:"callback_data"`
+	Data string `json:"callback_data,omitempty"`
+	URL  string `json:"url,omitempty"` // a link button instead of a callback
 }
 
 type Keyboard struct {

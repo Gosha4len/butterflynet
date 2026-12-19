@@ -210,12 +210,14 @@ func helpText() string {
 		"Сайта нет в списке? Всё равно кидай: я качаю через yt-dlp, а он знает больше тысячи сайтов.\n"+
 		"Я покажу кнопки качества, выбираешь, и я присылаю файл.\n\n"+
 		"Звук: MP3 320 или оригинал без пережатия (лучше источника не бывает).\n"+
-		"Spotify: нахожу тот же трек на YouTube и присылаю MP3 320 с обложкой из Spotify.",
+		"Музыка: ссылки Spotify, Apple Music, Deezer, Шазама, Яндекс Музыки. Нахожу этот трек на YouTube или SoundCloud и присылаю MP3 320 с обложкой.\n"+
+		"Можно просто написать название: Скриптонит - Положение.",
 		"Send a link: YouTube, Instagram, TikTok, VK Video, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify, Yandex Music.\n"+
 			"The site is not in the list? Send it anyway: I download through yt-dlp, and it knows over a thousand sites.\n"+
 			"I show quality buttons, you pick one, I send the file.\n\n"+
 			"Audio: MP3 320 or the original without re-encoding (nothing beats the source).\n"+
-			"Spotify: I find the same track on YouTube and send an MP3 320 with the Spotify cover.")
+			"Music: Spotify, Apple Music, Deezer, Shazam, Yandex Music links. I find the track on YouTube or SoundCloud and send an MP3 320 with the cover.\n"+
+			"Or just write the name: Imagine Dragons - Believer.")
 }
 
 func (b *Bot) handleMessage(ctx context.Context, m *Message) {
@@ -243,7 +245,18 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 	}
 	link := urlRe.FindString(text)
 	if link == "" {
-		b.tg.Send(ctx, m.Chat.ID, T("Кинь ссылку 🙂", "Send me a link 🙂"), m.MessageID, nil)
+		// no link: a track name, like "Artist - Title"
+		t, ok := textQuery(text)
+		if !ok {
+			b.tg.Send(ctx, m.Chat.ID, T("Кинь ссылку или название трека 🙂", "Send a link or a track name 🙂"), m.MessageID, nil)
+			return
+		}
+		status, err := b.tg.Send(ctx, m.Chat.ID, T("🔍 Ищу трек…", "🔍 Looking for the track…"), m.MessageID, nil)
+		if err != nil {
+			return
+		}
+		pr, _ := musicProbe("", "", []spTrack{t})
+		b.runJob(ctx, m.Chat.ID, status, pr, pr.Choices[0])
 		return
 	}
 	status, err := b.tg.Send(ctx, m.Chat.ID, T("🔍 Смотрю ссылку…", "🔍 Looking at the link…"), m.MessageID, nil)
@@ -252,7 +265,13 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 		return
 	}
 	link = unwrap(ctx, link) // a link copied from Yandex or Google search
-	pr, err := b.probe(ctx, link)
+	var pr *Probe
+	if t, ok := shazamFromText(text); ok && musicService(link) == "shazam" {
+		t.Page = link // shared from the Shazam app: the title and artist are in the text
+		pr, err = musicProbe(link, "", []spTrack{t})
+	} else {
+		pr, err = b.probe(ctx, link)
+	}
 	if err != nil {
 		b.fail(ctx, m.Chat.ID, status, "probe", err)
 		return
@@ -396,9 +415,14 @@ func (b *Bot) runJob(ctx context.Context, chat, status int64, pr *Probe, ch Choi
 		case len(misses) == 0:
 			b.tg.Delete(ctx, chat, status)
 		case len(misses) == len(pr.Spotify) && len(misses) == 1:
-			b.tg.Edit(ctx, chat, status, T("❌ Не нашёл на YouTube: ", "❌ Not found on YouTube: ")+escape(misses[0]), nil)
+			var kb *Keyboard
+			t := pr.Spotify[0]
+			if t.Page != "" && t.Source != "text" {
+				kb = &Keyboard{Rows: [][]Button{{{Text: T("▶️ Открыть в ", "▶️ Open in ") + serviceName(t.Source), URL: t.Page}}}}
+			}
+			b.tg.Edit(ctx, chat, status, T("❌ Не нашёл ни на YouTube, ни на SoundCloud: ", "❌ Not found on YouTube or SoundCloud: ")+escape(misses[0]), kb)
 		default:
-			b.tg.Edit(ctx, chat, status, T("⚠️ Не нашёл на YouTube:\n", "⚠️ Not found on YouTube:\n")+escape(strings.Join(misses, "\n")), nil)
+			b.tg.Edit(ctx, chat, status, T("⚠️ Не нашёл ни на YouTube, ни на SoundCloud:\n", "⚠️ Not found on YouTube or SoundCloud:\n")+escape(strings.Join(misses, "\n")), nil)
 		}
 		return
 	}

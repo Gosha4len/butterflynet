@@ -32,7 +32,9 @@ type spTrack struct {
 	DurMS   int
 	Cover   string
 	Album   string
-	Full    bool // данные уже со страницы трека (не из списка альбома/плейлиста)
+	Full    bool   // data already from the track page (not from an album or playlist list)
+	Source  string // spotify | apple | deezer | yandex | text
+	Page    string // the track page on its service, for the "open it there" button
 }
 
 func (t spTrack) artist() string { return strings.Join(t.Artists, ", ") }
@@ -188,7 +190,8 @@ func (e *spEntity) cover() string {
 func (e *spEntity) name() string { return firstNonEmpty(e.Name, e.Title) }
 
 func trackFromEntity(e *spEntity) spTrack {
-	t := spTrack{ID: e.ID, Title: e.name(), DurMS: e.Duration, Cover: e.cover(), Full: true}
+	t := spTrack{ID: e.ID, Title: e.name(), DurMS: e.Duration, Cover: e.cover(), Full: true, Source: "spotify",
+		Page: "https://open.spotify.com/track/" + e.ID}
 	for _, a := range e.Artists {
 		t.Artists = append(t.Artists, a.Name)
 	}
@@ -218,7 +221,7 @@ func (b *Bot) probeSpotify(ctx context.Context, link string) (*Probe, error) {
 		if !spID.MatchString(tid) || !it.IsPlayable {
 			continue
 		}
-		t := spTrack{ID: tid, Title: it.Title, DurMS: it.Duration, Cover: cover}
+		t := spTrack{ID: tid, Title: it.Title, DurMS: it.Duration, Cover: cover, Source: "spotify", Page: "https://open.spotify.com/track/" + tid}
 		if it.Subtitle != "" {
 			t.Artists = strings.Split(it.Subtitle, ", ")
 		}
@@ -248,7 +251,19 @@ type ytCand struct {
 	Title    string  `json:"title"`
 	Duration float64 `json:"duration"`
 	Channel  string  `json:"channel"`
+	Uploader string  `json:"uploader"`
+	URL      string  `json:"url"`
+	Site     string  `json:"-"` // youtube | soundcloud
 }
+
+func (c ytCand) link() string {
+	if c.Site == "soundcloud" {
+		return c.URL
+	}
+	return "https://www.youtube.com/watch?v=" + c.ID
+}
+
+func (c ytCand) who() string { return firstNonEmpty(c.Channel, c.Uploader) }
 
 func norm(s string) string {
 	var b strings.Builder
@@ -283,12 +298,18 @@ func hasWord(text, w string) bool {
 func score(t spTrack, c ytCand) (float64, bool) {
 	target := float64(t.DurMS) / 1000
 	diff := math.Abs(c.Duration - target)
-	if c.Duration == 0 {
+	switch {
+	case target == 0: // a text search: the length is unknown
+		diff = 0
+	case c.Duration == 0:
 		diff = 60
 	}
 	tol := math.Max(8, target*0.06)
 	s := diff
-	sure := diff <= tol
+	sure := diff <= tol && (target > 0 || len(t.Artists) > 0)
+	if c.Site == "soundcloud" {
+		s += 3 // YouTube usually has better sound; SoundCloud wins when YouTube has nothing close
+	}
 	if !sure {
 		s += 40
 	}
@@ -296,15 +317,20 @@ func score(t spTrack, c ytCand) (float64, bool) {
 		s += 25
 		sure = false
 	}
-	ch := norm(strings.TrimSuffix(c.Channel, " - Topic"))
+	ch := norm(strings.TrimSuffix(c.who(), " - Topic"))
 	if strings.HasSuffix(c.Channel, " - Topic") {
 		s -= 6 // «Topic» - официальная звуковая дорожка из YouTube Music, без вступлений
 	}
+	artistFound := len(t.Artists) == 0
 	for _, a := range t.Artists {
 		if na := norm(a); na != "" && (strings.Contains(ch, na) || strings.Contains(norm(c.Title), na)) {
 			s -= 4
+			artistFound = true
 			break
 		}
+	}
+	if !artistFound && target == 0 {
+		sure = false // a text search without the artist in the result: show what was found
 	}
 	for _, w := range badWords {
 		if hasWord(c.Title, w) && !hasWord(t.Title, w) {
@@ -329,11 +355,11 @@ func pick(t spTrack, cands []ytCand) (ytCand, bool, bool) {
 	return best, bestSure, found
 }
 
-func (b *Bot) ytSearch(ctx context.Context, query string) ([]ytCand, error) {
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+func (b *Bot) siteSearch(ctx context.Context, prefix, site, query string) ([]ytCand, error) {
+	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, b.cfg.YtDlp, "--ignore-config", "--no-warnings", "--flat-playlist", "-J",
-		"--playlist-end", "8", "--socket-timeout", "30", "--", "ytsearch8:"+query)
+		"--playlist-end", "8", "--socket-timeout", "20", "--", prefix+query)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
@@ -344,7 +370,46 @@ func (b *Bot) ytSearch(ctx context.Context, query string) ([]ytCand, error) {
 	if err := json.Unmarshal(out, &res); err != nil {
 		return nil, err
 	}
+	for i := range res.Entries {
+		res.Entries[i].Site = site
+		if site == "soundcloud" && res.Entries[i].ID == "" {
+			res.Entries[i].ID = res.Entries[i].URL
+		}
+	}
 	return res.Entries, nil
+}
+
+func (b *Bot) ytSearch(ctx context.Context, query string) ([]ytCand, error) {
+	return b.siteSearch(ctx, "ytsearch8:", "youtube", query)
+}
+
+// findTrack searches YouTube and SoundCloud at the same time. If YouTube gives a sure match
+// it does not wait for SoundCloud.
+func (b *Bot) findTrack(ctx context.Context, t spTrack) (ytCand, bool, bool) {
+	q := t.Title
+	if a := t.artist(); a != "" {
+		q = a + " - " + t.Title
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type res struct {
+		site  string
+		cands []ytCand
+	}
+	ch := make(chan res, 2)
+	go func() { c, _ := b.siteSearch(ctx, "ytsearch8:", "youtube", q); ch <- res{"youtube", c} }()
+	go func() { c, _ := b.siteSearch(ctx, "scsearch6:", "soundcloud", q); ch <- res{"soundcloud", c} }()
+	var all []ytCand
+	for i := 0; i < 2; i++ {
+		r := <-ch
+		all = append(all, r.cands...)
+		if r.site == "youtube" {
+			if c, sure, ok := pick(t, r.cands); ok && sure {
+				return c, true, true
+			}
+		}
+	}
+	return pick(t, all)
 }
 
 // ---------- скачивание ----------
@@ -366,7 +431,12 @@ func coverAllowed(raw string) bool {
 		return false
 	}
 	h := strings.ToLower(u.Hostname())
-	return strings.HasSuffix(h, ".spotifycdn.com") || strings.HasSuffix(h, ".scdn.co")
+	for _, ok := range []string{".spotifycdn.com", ".scdn.co", ".mzstatic.com", ".dzcdn.net", ".yandex.net"} {
+		if strings.HasSuffix(h, ok) {
+			return true
+		}
+	}
+	return false
 }
 
 func fetchCover(ctx context.Context, raw, dst string) bool {
@@ -475,7 +545,7 @@ func (b *Bot) spotifyJob(ctx context.Context, chat, status int64, pr *Probe, dir
 // spotifyPrepare: найти на YouTube, скачать MP3, прописать теги и обложку Spotify. Не отправляет.
 // Папку dir возвращает - её удаляют после отправки.
 func (b *Bot) spotifyPrepare(ctx context.Context, t *spTrack, dir string, progress func(string)) (*Item, string, error) {
-	if !t.Full {
+	if !t.Full && t.Source == "spotify" {
 		if e, err := fetchEmbed(ctx, "track", t.ID); err == nil {
 			full := trackFromEntity(e)
 			full.Album = t.Album
@@ -485,18 +555,14 @@ func (b *Bot) spotifyPrepare(ctx context.Context, t *spTrack, dir string, progre
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, "", err
 	}
-	cands, err := b.ytSearch(ctx, t.artist()+" - "+t.Title)
-	if err != nil {
-		return nil, dir, err
-	}
-	c, sure, ok := pick(*t, cands)
+	c, sure, ok := b.findTrack(ctx, *t)
 	if !ok {
 		return nil, dir, &Failed{"not found"}
 	}
 	if progress == nil {
 		progress = func(string) {}
 	}
-	items, err := b.download(ctx, &Probe{URL: "https://www.youtube.com/watch?v=" + c.ID}, Choice{Mode: "mp3"}, dir, progress)
+	items, err := b.download(ctx, &Probe{URL: c.link()}, Choice{Mode: "mp3"}, dir, progress)
 	if err != nil {
 		return nil, dir, err
 	}
@@ -524,8 +590,14 @@ func (b *Bot) spotifyPrepare(ctx context.Context, t *spTrack, dir string, progre
 			it.Thumb = th
 		}
 	}
-	if !sure {
-		it.Caption = T("⚠️ Не уверен, что это тот трек. Нашёл: «", "⚠️ Not sure this is the right track. Found: «") + c.Title + "» (" + c.Channel + ")"
+	switch {
+	case !sure:
+		it.Caption = T("⚠️ Не уверен, что это тот трек. Нашёл: «", "⚠️ Not sure this is the right track. Found: «") + c.Title + "» (" + c.who() + ")"
+		if c.Site == "soundcloud" {
+			it.Caption += ", SoundCloud"
+		}
+	case c.Site == "soundcloud":
+		it.Caption = T("🎧 Взял с SoundCloud: на YouTube этого трека не нашлось.", "🎧 Taken from SoundCloud: this track is not on YouTube.")
 	}
 	if fileSize(it.Path) > b.cfg.Limit {
 		return nil, dir, &Failed{"too large"}
