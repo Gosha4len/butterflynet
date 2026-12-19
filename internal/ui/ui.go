@@ -108,8 +108,6 @@ type doctorMsg struct {
 	logs   string
 }
 
-const introFrames = 42
-
 func New(o Options) Model {
 	l, _ := config.Detect()
 	m := Model{opt: o, lang: o.Lang, layout: l, scr: scIntro, w: 80, h: 24}
@@ -127,13 +125,17 @@ func (m Model) afterIntro() screen {
 	return scMenu
 }
 
-func tick() tea.Cmd {
-	return tea.Tick(55*time.Millisecond, func(time.Time) tea.Msg { return tickMsg{} })
+func (m Model) tick() tea.Cmd {
+	d := 55 * time.Millisecond
+	if m.scr == scIntro {
+		d = introStep
+	}
+	return tea.Tick(d, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
 func listen(ch chan tea.Msg) tea.Cmd { return func() tea.Msg { return <-ch } }
 
-func (m Model) Init() tea.Cmd { return tick() }
+func (m Model) Init() tea.Cmd { return m.tick() }
 
 func (m Model) s(ru, en string) string {
 	if m.lang == "en" {
@@ -153,7 +155,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.scr == scIntro && m.frame >= introFrames {
 			m.scr = m.afterIntro()
 		}
-		return m, tick()
+		return m, m.tick()
 	case checkedMsg:
 		if msg.err != nil {
 			m.checkErr = msg.err.Error()
@@ -573,201 +575,233 @@ func (m Model) header() string {
 var codeWords = []string{"[youtube]", "[instagram]", "[soundcloud]", "[pinterest]", "format=137+140", "1080p", "720p", "avc1", "opus", "m4a",
 	"320k", "frag", "merge", "ffmpeg", "mp4", "-x", "--audio-quality", "dash", "hls", "itag=251", "id3v2", "cover", "eta", "MiB/s", "[tiktok]", "[yandexmusic]", "[vk]", "[twitch]", "[twitter]"}
 
-// The intro: wings made of what a downloader prints. Outside the wings the screen is empty,
-// inside them the "code" keeps running; veins, eyespots and the edge are drawn brighter.
-// The wings open from the body and beat, then the name is typed over the body.
+// The intro: a winged insect that flaps; inside the wings runs what a downloader prints,
+// pollen drifts off the wings, the colours go from ice cyan at the body to magenta at the edge.
+// Everything is a pure function of the frame number, so the picture is the same on every run.
 func (m Model) viewIntro() string {
-	rows := m.h - 2
-	if rows < 6 {
-		rows = 6
+	f := m.frame
+	t := float64(f) * introStep.Seconds()
+	fade := 1.0
+	if f < introFade {
+		fade = float64(f) / introFade
+	} else if left := introFrames - f; left < introFade {
+		fade = math.Max(0, float64(left)/introFade)
 	}
-	name := "GHM Net"
-	const grow = 12 // frames for the wings to open
-	shown := 0
-	if m.frame > grow {
-		shown = (m.frame - grow) * len(name) / (introFrames - grow - 8)
+	// The picture spans y from -0.85 (antenna tips) to 0.72 (lower wings) and x from -1.05 to 1.05.
+	// A text cell is about twice as tall as wide, so one unit across takes 2.47 times more cells.
+	const span, up = 1.45, 0.82 // picture height in units, and how far the antenna tips reach up
+	ph := m.h - 4
+	uy := float64(ph) / span
+	ux := uy * 2.47
+	if 2.15*ux > float64(m.w) {
+		ux = float64(m.w) / 2.15
+		uy = ux / 2.47
 	}
-	if shown > len(name) {
-		shown = len(name)
-	}
-	// a terminal cell is about twice as tall as wide, so the box is 2.5 times wider than tall
-	bh := rows
-	bw := bh * 5 / 2
-	if bw > m.w-2 {
-		bw = m.w - 2
-		bh = bw * 2 / 5
-	}
-	if bh < 10 || bw < 26 { // too small for the wings: just the name
-		var b strings.Builder
-		for i := 0; i < rows/2; i++ {
-			b.WriteByte('\n')
-		}
-		b.WriteString(lipgloss.PlaceHorizontal(m.w, lipgloss.Center, stTitle.Render(name[:shown])))
+	pw := m.w
+	var b strings.Builder
+	if uy < 7 { // too small for the picture: just the name
+		b.WriteString(strings.Repeat("\n", max(m.h/2-1, 0)))
+		b.WriteString(lipgloss.PlaceHorizontal(m.w, lipgloss.Center, stTitle.Render("GHM Net")))
 		return b.String()
 	}
-	open := float64(m.frame) / grow
-	if open > 1 {
-		open = 1
+	top := (float64(ph) - span*uy) / 2 // the rows left over go above and below
+
+	// wings open during the first half second, then flap; the body bobs against the beat
+	wave := math.Sin(t * 1.7 * math.Pi)
+	scale := math.Max(0.18, math.Cos(wave*1.05))
+	if open := t / 0.5; open < 1 {
+		scale *= 0.15 + 0.85*open
 	}
-	beat := 1.0
-	if m.frame > grow {
-		beat = 0.9 + 0.1*math.Cos(float64(m.frame-grow)*0.45)
+	hover := -wave * 0.06
+
+	pollen := introPollen(f, pw, ph, ux, uy, top, hover)
+	for y := 0; y < ph; y++ {
+		src := introCode(y, f)
+		last := ""
+		put := func(c rgb, ch rune) {
+			if e := c.dim(fade).esc(); e != last {
+				b.WriteString(e)
+				last = e
+			}
+			b.WriteRune(ch)
+		}
+		for x := 0; x < pw; x++ {
+			nx := (float64(x) - float64(pw/2)) / ux // the body sits in one column
+			ny := (float64(y)+0.5-top)/uy - up - hover
+			ax := math.Abs(nx)
+			// antennae grow from the head above the wings and curve out, with knobs
+			if ny < -0.45 && ny > -0.8 {
+				k := (-ny - 0.45) / 0.35
+				tx := math.Round((0.03 + 0.2*math.Pow(k, 1.5)) * ux) // exactly one cell per row
+				if dx := float64(x - pw/2); math.Abs(dx) == tx && tx > 0 {
+					ch := '╲'
+					if nx > 0 {
+						ch = '╱'
+					}
+					if ny < -0.72 {
+						ch = '°'
+					}
+					put(colCore, ch)
+					continue
+				}
+			}
+			// body: head, thorax, tail
+			if x == pw/2 && ny >= -0.47 && ny <= 0.42 {
+				ch := '┃'
+				switch {
+				case ny < -0.33:
+					ch = '◆'
+				case ny > 0.34:
+					ch = '▼'
+				}
+				put(colCore, ch)
+				continue
+			}
+			if in, edge, vein := wingShape(ax/scale, ny); in {
+				glow := 0.5 + 0.5*math.Sin(t*6-edge*4.5+cellPhase(x, y))
+				switch {
+				case edge > 0.89:
+					put(mix(colMid, colEdge, 0.7+0.3*glow), edgeRunes[(x+y+int(t*10))%len(edgeRunes)])
+				case vein:
+					put(mix(colCore, colVein, glow), veinRunes[(x+y)%len(veinRunes)])
+				default:
+					// darker while the wing is folded: it turns away from us
+					put(mix(colCore, colMid, edge).dim(0.5+0.5*scale), src[x%len(src)])
+				}
+				continue
+			}
+			if life, ok := pollen[[2]int{x, y}]; ok {
+				put(colSpark.dim(life), sparkRunes[(x*7+y)%len(sparkRunes)])
+				continue
+			}
+			if last != "" {
+				b.WriteString("\x1b[0m")
+				last = ""
+			}
+			b.WriteByte(' ')
+		}
+		b.WriteString("\x1b[0m\n")
 	}
-	g := wingGeom{w: bw, h: bh, open: open, beat: beat}
-	top := (rows - bh) / 2
-	left := (m.w - bw) / 2
-	mid := top + bh*11/20
-	r := rand.New(rand.NewPCG(uint64(m.frame/2), 11))
-	var b strings.Builder
-	for y := 0; y < rows; y++ {
-		var code strings.Builder
-		for code.Len() < bw*2 {
-			fmt.Fprintf(&code, "%s·%d%%·", codeWords[r.IntN(len(codeWords))], r.IntN(100))
+	center := func(text string, c rgb, bold bool) {
+		pad := (m.w - lipgloss.Width(text)) / 2
+		b.WriteString(strings.Repeat(" ", max(pad, 0)))
+		if bold {
+			b.WriteString("\x1b[1m")
 		}
-		src := []rune(code.String())
-		var label []rune
-		switch {
-		case y == mid && shown > 0:
-			t := " " + name[:shown]
-			if shown < len(name) && m.frame%2 == 0 {
-				t += "▌"
-			}
-			label = []rune(t + " ")
-		case y == mid+1 && shown == len(name):
-			label = []rune(" " + m.s("кидаешь ссылку, получаешь файл", "send a link, get the file") + " ")
-		}
-		lstart := (bw - len(label)) / 2
-		var line strings.Builder
-		line.WriteString(strings.Repeat(" ", max(left, 0)))
-		var run []rune
-		runStyle := -1
-		flush := func() {
-			if len(run) > 0 {
-				line.WriteString(cellStyles[runStyle].Render(string(run)))
-			}
-			run = run[:0]
-		}
-		for x := 0; x < bw; x++ {
-			st := g.at(x, y-top)
-			if st == cWing && (g.at(x-1, y-top) == cOut || g.at(x+1, y-top) == cOut || g.at(x, y-top-1) == cOut || g.at(x, y-top+1) == cOut) {
-				st = cEdge
-			}
-			ch := ' '
-			switch st {
-			case cWing, cEdge, cMark:
-				ch = src[x%len(src)]
-			case cBody:
-				ch = '┃'
-			}
-			if label != nil && x >= lstart && x < lstart+len(label) {
-				st, ch = cName, label[x-lstart]
-			}
-			if st != runStyle {
-				flush()
-				runStyle = st
-			}
-			run = append(run, ch)
-		}
-		flush()
-		b.WriteString(line.String())
-		b.WriteByte('\n')
+		b.WriteString(c.dim(fade).esc() + text + "\x1b[0m\n")
 	}
+	b.WriteByte('\n')
+	center("G H M   N E T", colCore, true)
+	center(m.s("кидаешь ссылку, получаешь файл", "send a link, get the file"), colSpark.dim(0.85), false)
 	b.WriteString(stDim.Render(m.s("любая клавиша - пропустить", "any key - skip")))
 	return b.String()
 }
 
-// cell kinds of the intro picture
 const (
-	cOut  = iota // empty screen
-	cWing        // running code
-	cEdge        // the outline of a wing
-	cMark        // veins and eyespots
-	cBody        // body, head, antennae
-	cName        // the name over the body
+	introStep   = 33 * time.Millisecond // 30 frames a second while the intro runs
+	introFrames = 100                   // about 3.3 seconds
+	introFade   = 12
 )
 
-var cellStyles = map[int]lipgloss.Style{
-	cOut:  lipgloss.NewStyle(),
-	cWing: stCode,
-	cEdge: lipgloss.NewStyle().Foreground(cAccent),
-	cMark: lipgloss.NewStyle().Foreground(lipgloss.Color("#9BE8D8")),
-	cBody: lipgloss.NewStyle().Foreground(cAccent).Bold(true),
-	cName: lipgloss.NewStyle().Foreground(lipgloss.Color("#0B1F1C")).Background(cAccent).Bold(true),
+var (
+	edgeRunes  = []rune{'◆', '◇', '✦', '✧', '◈', '·'}
+	veinRunes  = []rune{'─', '·', ':', '∙'}
+	sparkRunes = []rune{'✦', '✧', '⋆', '·', '°'}
+
+	colCore  = rgb{110, 235, 255} // ice cyan: body, centre, the name
+	colMid   = rgb{140, 110, 255} // indigo
+	colEdge  = rgb{235, 110, 255} // magenta edge
+	colVein  = rgb{200, 240, 255}
+	colSpark = rgb{190, 160, 255}
+)
+
+type rgb struct{ r, g, b float64 }
+
+func mix(a, c rgb, k float64) rgb {
+	k = math.Max(0, math.Min(1, k))
+	return rgb{a.r + (c.r-a.r)*k, a.g + (c.g-a.g)*k, a.b + (c.b-a.b)*k}
 }
 
-type wingGeom struct {
-	w, h       int
-	open, beat float64
+func (c rgb) dim(k float64) rgb { return rgb{c.r * k, c.g * k, c.b * k} }
+
+// esc is a true-colour escape; Bubble Tea lowers it for terminals with fewer colours.
+func (c rgb) esc() string {
+	return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", int(c.r), int(c.g), int(c.b))
 }
 
-// at says what is drawn in cell (x, y). Coordinates go to -1..1 with y up; one unit is the same
-// distance across and down, because the box is 2.5 cells wide per cell of height.
-func (g wingGeom) at(x, y int) int {
-	if x < 0 || y < 0 || x >= g.w || y >= g.h {
-		return cOut
+// wingShape: is the point (ax = |x|, y down) inside a wing, how far towards its edge (0..1),
+// and is it on a vein. The upper wings are bigger, with a notch between upper and lower.
+func wingShape(ax, y float64) (bool, float64, bool) {
+	if ax < 0.04 {
+		return false, 0, false
 	}
-	X := (float64(x) + 0.5 - float64(g.w)/2) / (float64(g.w) / 2) * 1.25
-	Y := (float64(g.h)/2-float64(y)-0.5)/(float64(g.h)/2)*0.8 + 0.02
-	ax := math.Abs(X)
-	cell := 1.25 / (float64(g.w) / 2) // the width of one cell in these units
-	// body, head, antennae with knobs
-	if ax < math.Max(0.035, cell*0.6) && Y > -0.62 && Y < 0.46 {
-		return cBody
+	r := math.Hypot(ax, y*1.05)
+	theta := math.Atan2(-y, ax)
+	edge := 0.0
+	if theta > -0.2 {
+		k := (theta + 0.2) / (math.Pi/2 + 0.2)
+		edge = 0.92 * math.Pow(math.Sin(k*math.Pi*0.88), 0.72) * (1 - 0.12*k*k)
+		if k > 0.3 && k < 0.65 {
+			edge += 0.11 * math.Sin((k-0.3)/0.35*math.Pi)
+		}
+	} else if k := (-theta - 0.2) / (math.Pi/2 - 0.2); k >= 0 && k <= 1 {
+		edge = 0.74 * math.Pow(math.Sin(k*math.Pi*0.95), 0.8)
 	}
-	if math.Hypot(X, (Y-0.5)*1.1) < 0.075 {
-		return cBody
+	if math.Abs(theta+0.2) < 0.13 { // the notch between the upper and the lower wing
+		edge *= 0.8
 	}
-	// antennae: one cell per row, curving out from the head
-	if t := (Y - 0.54) / 0.26; t >= 0 && t <= 1 {
-		px := 0.05 + 0.2*t + 0.08*t*t
-		if math.Abs(ax-px) <= cell/2 {
-			return cBody
+	if r > edge || edge < 0.08 {
+		return false, 0, false
+	}
+	d := r / edge
+	return true, d, math.Abs(math.Sin(theta*5.5+r*1.8)) < 0.09 && d > 0.22 && d < 0.92
+}
+
+// introCode is one row of downloader output; rows scroll left and right in turn.
+func introCode(y, f int) []rune {
+	r := rand.New(rand.NewPCG(uint64(y), 11))
+	var s strings.Builder
+	for s.Len() < 400 {
+		fmt.Fprintf(&s, "%s·%d%%·", codeWords[r.IntN(len(codeWords))], r.IntN(100))
+	}
+	src := []rune(s.String())
+	shift := (f / 2) % len(src)
+	if y%2 == 0 {
+		shift = len(src) - shift
+	}
+	return append(src[shift:], src[:shift]...)
+}
+
+func cellPhase(x, y int) float64 {
+	h := uint32(x)*73856093 ^ uint32(y)*19349663
+	return float64(h%628) / 100
+}
+
+// introPollen: specks that leave the wings every other frame and fade out in about 22 frames.
+func introPollen(f, pw, ph int, ux, uy, top, hover float64) map[[2]int]float64 {
+	out := map[[2]int]float64{}
+	for s := max(0, f-22); s <= f; s++ {
+		r := rand.New(rand.NewPCG(uint64(s), 7))
+		if r.Float64() > 0.65 {
+			continue
+		}
+		side := 1.0
+		if r.IntN(2) == 0 {
+			side = -1
+		}
+		ts := float64(s) * introStep.Seconds()
+		sc := math.Max(0.18, math.Cos(math.Sin(ts*1.7*math.Pi)*1.05))
+		sx, sy := ux/37.8, uy/15.3 // the example was drawn on a 90 x 34 screen
+		x0 := float64(pw/2) + side*sc*(8+r.Float64()*20)*sx
+		y0 := top + (0.82+hover)*uy + (r.Float64()-0.5)*14*sy
+		vx, vy := side*(0.15+r.Float64()*0.3)*sx, (0.1+r.Float64()*0.25)*sy
+		a := float64(f - s)
+		x, y := int(x0+vx*a), int(y0+vy*a)
+		if life := 1 - a*0.045; life > 0 && x >= 0 && y >= 0 && x < pw && y < ph {
+			out[[2]int{x, y}] = life
 		}
 	}
-	if g.open <= 0 || ax < 0.075 {
-		return cOut
-	}
-	// wings grow out of the body while opening and beat a little after
-	s := (0.3 + 0.7*g.open) * g.beat
-	u, v := ax/s, (Y+0.06)/(0.85*(0.3+0.7*g.open)) // a little lower and shorter, so the antennae stand free
-	upper := superEllipse(u, v, 0.5, 0.34, 0.47, 0.5, -0.5, 2.4) || superEllipse(u, v, 0.8, 0.62, 0.2, 0.22, 0.6, 2)
-	lower := superEllipse(u, v, 0.34, -0.36, 0.3, 0.36, 0.6, 2.2)
-	if !upper && !lower {
-		return cOut
-	}
-	// a clear cut between the upper and the lower wing
-	if math.Abs(v-(-0.04-0.32*u)) < 0.03 {
-		return cOut
-	}
-	// veins: thin lines from the shoulder
-	ang := math.Atan2(v-0.02, u-0.06) * 180 / math.Pi
-	dist := math.Hypot(u-0.06, v-0.02)
-	veins := []float64{12, 38, 62}
-	if lower {
-		veins = []float64{-28, -58}
-	}
-	for _, a := range veins {
-		if dist > 0.12 && math.Abs(ang-a)*math.Pi/180*dist < math.Max(0.018, cell*0.45) {
-			return cMark
-		}
-	}
-	// eyespots: rings near the outer edge
-	if d := math.Hypot(u-0.62, v-0.44); upper && d > 0.075 && d < 0.115 {
-		return cMark
-	}
-	if d := math.Hypot(u-0.38, v-0.46); lower && d > 0.05 && d < 0.085 {
-		return cMark
-	}
-	return cWing
-}
-
-// superEllipse: inside a rounded rectangle-like ellipse centred at (cx, cy), radii (rx, ry), turned by a, power p.
-func superEllipse(u, v, cx, cy, rx, ry, a, p float64) bool {
-	du, dv := u-cx, v-cy
-	c, sn := math.Cos(a), math.Sin(a)
-	x := (du*c + dv*sn) / rx
-	y := (-du*sn + dv*c) / ry
-	return math.Pow(math.Abs(x), p)+math.Pow(math.Abs(y), p) <= 1
+	return out
 }
 
 func (m Model) item(sel bool, text, detail string) string {
