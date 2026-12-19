@@ -67,6 +67,20 @@ func TestTextSearchScore(t *testing.T) {
 	}
 }
 
+// Real SoundCloud answer on the Pi, 19.12.2026: official tracks are 30-second clips.
+func TestSoundCloudPreviewSkipped(t *testing.T) {
+	tr := spTrack{Title: "Believer", Artists: []string{"Imagine Dragons"}}
+	clip := ytCand{ID: "555584253", Title: "Believer (feat. Lil Wayne)", Duration: 30, Uploader: "Imagine Dragons", Site: "soundcloud", URL: "u1"}
+	full := ytCand{ID: "1007678971", Title: "Imagine Dragons - Believer", Duration: 199.2, Uploader: "Evolution", Site: "soundcloud", URL: "u2"}
+	c, _, ok := pick(tr, []ytCand{clip, full})
+	if !ok || c.ID != full.ID {
+		t.Fatalf("a 30-second clip must never be picked: %+v", c)
+	}
+	if _, _, ok := pick(tr, []ytCand{clip}); ok {
+		t.Fatal("only a clip = nothing found")
+	}
+}
+
 // LIVE=1 go test -run Live ./internal/bot - asks the real Apple and Deezer APIs.
 func TestLiveMusicAPIs(t *testing.T) {
 	if os.Getenv("LIVE") == "" {

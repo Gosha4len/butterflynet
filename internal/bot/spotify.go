@@ -340,11 +340,16 @@ func score(t spTrack, c ytCand) (float64, bool) {
 	return s, sure
 }
 
+// isPreview: without a paid plan SoundCloud gives only a 30-second clip of official tracks.
+func isPreview(t spTrack, c ytCand) bool {
+	return c.Site == "soundcloud" && c.Duration > 0 && c.Duration <= 31 && (t.DurMS == 0 || t.DurMS > 40000)
+}
+
 func pick(t spTrack, cands []ytCand) (ytCand, bool, bool) {
 	var best ytCand
 	bestS, bestSure, found := math.Inf(1), false, false
 	for _, c := range cands {
-		if c.ID == "" {
+		if c.ID == "" || isPreview(t, c) {
 			continue
 		}
 		s, sure := score(t, c)
