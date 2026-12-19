@@ -130,15 +130,15 @@ func Profile(ctx context.Context, token, name, about, lang string) error {
 
 func DefaultAbout(lang string) string {
 	if lang == "en" {
-		return "My downloader: send a link from YouTube, Instagram, Pinterest, SoundCloud or Spotify."
+		return "My downloader: YouTube, Instagram, TikTok, VK, Twitch, X, Pinterest, SoundCloud, Spotify and more."
 	}
-	return "Моя качалка: кидай ссылку с YouTube, Instagram, Pinterest, SoundCloud или Spotify."
+	return "Моя качалка: YouTube, Instagram, TikTok, VK, Twitch, X, SoundCloud, Spotify, Яндекс Музыка и другие."
 }
 
 // DefaultIntro is shown in an empty chat with the bot, before Start.
 func DefaultIntro(lang string) string {
 	if lang == "en" {
-		return "A personal downloader on my own computer. It answers only its owner.\nSend a link, pick the quality, get the file."
+		return "A personal downloader on my own computer.\nSend a link, pick the quality, get the file.\nFor personal use and testing only : )"
 	}
-	return "Личная качалка на моём компьютере. Отвечает только хозяину.\nКидай ссылку, выбирай качество, получай файл."
+	return "Личная качалка на моём компьютере.\nКидай ссылку, выбирай качество, получай файл.\nТолько для личного использования и тестирования : )"
 }

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -92,21 +93,48 @@ func FromEnv(l Layout) Layout {
 	return l
 }
 
+// Who may use the bot.
+const (
+	AccessOwner = "owner" // only the owner
+	AccessList  = "list"  // the owner and the people in the list
+	AccessAll   = "all"   // anyone who finds the bot
+)
+
+// Person is someone the owner let in, with the owner's own note about who it is.
+type Person struct {
+	ID   int64  `json:"id"`
+	Note string `json:"note"`
+}
+
 // Settings are what the owner can change from Telegram (/settings).
 type Settings struct {
-	Lang       string  `json:"lang"`    // ru | en
-	Owner      int64   `json:"owner"`   // Telegram ID of the owner
-	Allowed    []int64 `json:"allowed"` // other people who may use the bot
-	BotAPIURL  string  `json:"bot_api_url,omitempty"`
-	MaxP       int     `json:"max_p,omitempty"`
-	MaxJobs    int     `json:"max_jobs,omitempty"`
-	MaxItems   int     `json:"max_items,omitempty"`
-	SpotifyMax int     `json:"spotify_max,omitempty"`
+	Lang       string   `json:"lang"`   // ru | en
+	Owner      int64    `json:"owner"`  // Telegram ID of the owner
+	Access     string   `json:"access"` // owner | list | all
+	People     []Person `json:"people"`
+	Allowed    []int64  `json:"allowed,omitempty"` // old format, moved into People when loaded
+	BotAPIURL  string   `json:"bot_api_url,omitempty"`
+	MaxP       int      `json:"max_p,omitempty"`
+	MaxJobs    int      `json:"max_jobs,omitempty"`
+	MaxItems   int      `json:"max_items,omitempty"`
+	SpotifyMax int      `json:"spotify_max,omitempty"`
 }
 
 func (s *Settings) Defaults() {
 	if s.Lang != "en" {
 		s.Lang = "ru"
+	}
+	for _, id := range s.Allowed {
+		s.AddPerson(id, "")
+	}
+	s.Allowed = nil
+	switch s.Access {
+	case AccessOwner, AccessList, AccessAll:
+	default:
+		s.Access = AccessOwner
+		if len(s.People) > 0 {
+			s.Access = AccessList
+		}
 	}
 	if s.MaxP <= 0 {
 		s.MaxP = 1080
@@ -124,15 +152,64 @@ func (s *Settings) Defaults() {
 
 // Can tells whether this Telegram user may use the bot.
 func (s *Settings) Can(id int64) bool {
-	if id != 0 && id == s.Owner {
+	if id == 0 {
+		return false
+	}
+	if id == s.Owner || s.Access == AccessAll {
 		return true
 	}
-	for _, a := range s.Allowed {
-		if a == id {
-			return true
+	if s.Access == AccessList {
+		for _, p := range s.People {
+			if p.ID == id {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// AddPerson adds someone or updates the note of someone already there. false = it is the owner or a bad ID.
+func (s *Settings) AddPerson(id int64, note string) bool {
+	if id <= 0 || id == s.Owner {
+		return false
+	}
+	for i := range s.People {
+		if s.People[i].ID == id {
+			if note != "" {
+				s.People[i].Note = note
+			}
+			return true
+		}
+	}
+	s.People = append(s.People, Person{ID: id, Note: note})
+	return true
+}
+
+func (s *Settings) RemovePerson(id int64) {
+	out := s.People[:0]
+	for _, p := range s.People {
+		if p.ID != id {
+			out = append(out, p)
+		}
+	}
+	s.People = out
+}
+
+// ParsePerson reads "123456789 Mom" (ID, then a note). The note may be empty.
+func ParsePerson(line string) (Person, bool) {
+	f := strings.Fields(line)
+	if len(f) == 0 {
+		return Person{}, false
+	}
+	id, err := strconv.ParseInt(strings.TrimPrefix(f[0], "id"), 10, 64)
+	if err != nil || id <= 0 {
+		return Person{}, false
+	}
+	note := strings.Join(f[1:], " ")
+	if r := []rune(note); len(r) > 60 {
+		note = string(r[:60])
+	}
+	return Person{ID: id, Note: note}, true
 }
 
 func LoadSettings(path string) (*Settings, error) {

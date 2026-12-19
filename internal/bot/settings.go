@@ -25,7 +25,7 @@ func (b *Bot) snapshot() config.Settings {
 	b.smu.Lock()
 	defer b.smu.Unlock()
 	s := *b.settings
-	s.Allowed = append([]int64(nil), b.settings.Allowed...)
+	s.People = append([]config.Person(nil), b.settings.People...)
 	return s
 }
 
@@ -34,7 +34,7 @@ func (b *Bot) change(f func(s *config.Settings)) error {
 	b.smu.Lock()
 	defer b.smu.Unlock()
 	next := *b.settings
-	next.Allowed = append([]int64(nil), b.settings.Allowed...)
+	next.People = append([]config.Person(nil), b.settings.People...)
 	f(&next)
 	if err := config.SaveSettings(b.layout.SettingsFile(), &next); err != nil {
 		return err
@@ -73,13 +73,13 @@ func (b *Bot) settingsMenu() (string, *Keyboard) {
 		lang = "English"
 	}
 	text := fmt.Sprintf(T(
-		"<b>⚙️ Настройки</b>\n\nИмя: <b>%s</b>\nАдрес: @%s\nЯзык: %s\nКачество до: %dp\nДоступ: ты и ещё %d чел.",
-		"<b>⚙️ Settings</b>\n\nName: <b>%s</b>\nAddress: @%s\nLanguage: %s\nQuality up to: %dp\nAccess: you and %d more"),
-		escape(me.FirstName), escape(me.Username), lang, s.MaxP, len(s.Allowed))
+		"<b>⚙️ Настройки</b>\n\nИмя: <b>%s</b>\nАдрес: @%s\nЯзык: %s\nКачество до: %dp\nКто пользуется: %s",
+		"<b>⚙️ Settings</b>\n\nName: <b>%s</b>\nAddress: @%s\nLanguage: %s\nQuality up to: %dp\nWho may use it: %s"),
+		escape(me.FirstName), escape(me.Username), lang, s.MaxP, accessLine(&s))
 	kb := &Keyboard{Rows: [][]Button{
 		{btn(T("✏️ Имя", "✏️ Name"), "set:name"), btn(T("🖼 Аватарка", "🖼 Photo"), "set:photo")},
 		{btn(T("📝 Описание", "📝 Description"), "set:desc"), btn(T("🌐 Язык", "🌐 Language"), "set:lang")},
-		{btn(T("👥 Доступ", "👥 Access"), "set:people"), btn(T("🎞 Качество", "🎞 Quality"), "set:q")},
+		{btn(T("👥 Кто пользуется", "👥 Who may use it"), "set:people"), btn(T("🎞 Качество", "🎞 Quality"), "set:q")},
 		{btn(T("🔗 Сменить @адрес", "🔗 Change @address"), "set:user")},
 		{btn(T("✖️ Закрыть", "✖️ Close"), "set:close")},
 	}}
@@ -169,29 +169,23 @@ func (b *Bot) settingsButton(ctx context.Context, cq *CallbackQuery, args []stri
 		b.showSettings(ctx, chat, msg)
 	case "people":
 		b.showPeople(ctx, chat, msg)
-	case "add":
-		b.setWait(chat, "add")
-		kb := map[string]any{
-			"keyboard": [][]map[string]any{{{
-				"text":          T("👤 Выбрать человека", "👤 Pick a person"),
-				"request_users": map[string]any{"request_id": shareRequestID, "user_is_bot": false, "max_quantity": 1, "request_name": true, "request_username": true},
-			}}},
-			"resize_keyboard": true, "one_time_keyboard": true,
+	case "mode":
+		mode := arg(1)
+		if mode == config.AccessOwner || mode == config.AccessList || mode == config.AccessAll {
+			b.change(func(s *config.Settings) { s.Access = mode })
 		}
-		b.tg.Call(ctx, "sendMessage", map[string]any{"chat_id": chat, "reply_markup": kb,
-			"text": T("Нажми кнопку внизу и выбери человека из своих контактов. Или пришли его числовой Telegram ID.",
-				"Tap the button below and pick a person from your contacts. Or send their numeric Telegram ID.")}, nil)
+		b.showPeople(ctx, chat, msg)
+	case "add":
+		b.askPerson(ctx, chat)
+	case "edit":
+		id, _ := strconv.ParseInt(arg(1), 10, 64)
+		if id > 0 {
+			b.setWait(chat, "note:"+strconv.FormatInt(id, 10)+":")
+			b.tg.Send(ctx, chat, fmt.Sprintf(T("Пришли новую подпись для %d (кто это, до 60 знаков).", "Send a new note for %d (who it is, up to 60 characters)."), id), 0, nil)
+		}
 	case "del":
 		id, _ := strconv.ParseInt(arg(1), 10, 64)
-		b.change(func(s *config.Settings) {
-			out := s.Allowed[:0]
-			for _, a := range s.Allowed {
-				if a != id {
-					out = append(out, a)
-				}
-			}
-			s.Allowed = out
-		})
+		b.change(func(s *config.Settings) { s.RemovePerson(id) })
 		b.showPeople(ctx, chat, msg)
 	case "user":
 		var me struct {
@@ -205,24 +199,61 @@ func (b *Bot) settingsButton(ctx context.Context, cq *CallbackQuery, args []stri
 	}
 }
 
+// accessLine is the short form for the main settings screen.
+func accessLine(s *config.Settings) string {
+	switch s.Access {
+	case config.AccessAll:
+		return T("все", "everyone")
+	case config.AccessList:
+		return fmt.Sprintf(T("ты и список (%d)", "you and the list (%d)"), len(s.People))
+	}
+	return T("только ты", "only you")
+}
+
+func modeButton(cur, mode, text string) Button {
+	if cur == mode {
+		text = "✅ " + text
+	}
+	return btn(text, "set:mode:"+mode)
+}
+
 func (b *Bot) showPeople(ctx context.Context, chat, msg int64) {
 	s := b.snapshot()
-	text := T("<b>👥 Доступ</b>\n\nБот отвечает тебе и людям из этого списка. Остальных молча не замечает.",
-		"<b>👥 Access</b>\n\nThe bot answers you and the people in this list. It silently ignores everyone else.")
-	kb := &Keyboard{}
-	for _, id := range s.Allowed {
-		name := strconv.FormatInt(id, 10)
-		var c struct {
-			FirstName string `json:"first_name"`
-			Username  string `json:"username"`
-		}
-		if b.tg.Call(ctx, "getChat", map[string]any{"chat_id": id}, &c) == nil && c.FirstName != "" {
-			name = c.FirstName
-			if c.Username != "" {
-				name += " @" + c.Username
+	text := T("<b>👥 Кто пользуется ботом</b>\n\n", "<b>👥 Who may use the bot</b>\n\n")
+	switch s.Access {
+	case config.AccessOwner:
+		text += T("Сейчас: <b>только ты</b>. Остальных бот молча не замечает.", "Now: <b>only you</b>. The bot silently ignores everyone else.")
+	case config.AccessList:
+		text += T("Сейчас: <b>ты и люди из списка</b>. Остальных бот молча не замечает.", "Now: <b>you and the people in the list</b>. The bot silently ignores everyone else.")
+	case config.AccessAll:
+		text += T("Сейчас: <b>все</b>. Любой, кто найдёт бота, качает через твой компьютер и интернет.",
+			"Now: <b>everyone</b>. Anyone who finds the bot downloads through your computer and internet.")
+	}
+	text += T("\nНастройки всегда меняешь только ты.", "\nOnly you can change the settings.")
+	if len(s.People) > 0 {
+		text += T("\n\n<b>Список:</b>", "\n\n<b>The list:</b>")
+		for _, p := range s.People {
+			note := p.Note
+			if note == "" {
+				note = T("без подписи", "no note")
 			}
+			text += fmt.Sprintf("\n• %s · <code>%d</code>", escape(note), p.ID)
 		}
-		kb.Rows = append(kb.Rows, []Button{btn("🗑 "+name, "set:del:"+strconv.FormatInt(id, 10))})
+		if s.Access != config.AccessList {
+			text += T("\n<i>Список сейчас не действует: включи «Я и список».</i>", "\n<i>The list is not in use now: turn on \"Me and the list\".</i>")
+		}
+	}
+	kb := &Keyboard{Rows: [][]Button{
+		{modeButton(s.Access, config.AccessOwner, T("Только я", "Only me")), modeButton(s.Access, config.AccessList, T("Я и список", "Me and the list"))},
+		{modeButton(s.Access, config.AccessAll, T("Все", "Everyone"))},
+	}}
+	for _, p := range s.People {
+		label := p.Note
+		if label == "" {
+			label = strconv.FormatInt(p.ID, 10)
+		}
+		id := strconv.FormatInt(p.ID, 10)
+		kb.Rows = append(kb.Rows, []Button{btn("✏️ "+truncRunes(label, 24), "set:edit:"+id), btn("🗑", "set:del:"+id)})
 	}
 	kb.Rows = append(kb.Rows, []Button{btn(T("➕ Добавить человека", "➕ Add a person"), "set:add")}, backRow())
 	b.tg.Edit(ctx, chat, msg, text, kb)
@@ -230,26 +261,51 @@ func (b *Bot) showPeople(ctx context.Context, chat, msg int64) {
 
 func removeKeyboard() map[string]any { return map[string]any{"remove_keyboard": true} }
 
-func (b *Bot) addPerson(ctx context.Context, chat, id int64, name string) {
+func (b *Bot) askPerson(ctx context.Context, chat int64) {
+	b.setWait(chat, "add")
+	kb := map[string]any{
+		"keyboard": [][]map[string]any{{{
+			"text":          T("👤 Выбрать из контактов", "👤 Pick from contacts"),
+			"request_users": map[string]any{"request_id": shareRequestID, "user_is_bot": false, "max_quantity": 1, "request_name": true, "request_username": true},
+		}}},
+		"resize_keyboard": true, "one_time_keyboard": true,
+	}
+	b.tg.Call(ctx, "sendMessage", map[string]any{"chat_id": chat, "reply_markup": kb, "parse_mode": "HTML",
+		"text": T("Нажми кнопку внизу и выбери человека из контактов.\nИли пришли его Telegram ID и подпись, например:\n<code>123456789 Мама</code>",
+			"Tap the button below and pick a person from your contacts.\nOr send their Telegram ID and a note, like:\n<code>123456789 Mom</code>")}, nil)
+}
+
+// askNote: after picking a person, the owner writes who it is.
+func (b *Bot) askNote(ctx context.Context, chat, id int64, suggested string) {
+	b.setWait(chat, "note:"+strconv.FormatInt(id, 10)+":"+suggested)
+	text := fmt.Sprintf(T("Как подписать <code>%d</code>? Пришли подпись (кто это, до 60 знаков).", "How to note <code>%d</code>? Send a note (who it is, up to 60 characters)."), id)
+	if suggested != "" {
+		text += fmt.Sprintf(T("\nИли «-», чтобы оставить «%s».", "\nOr \"-\" to keep \"%s\"."), escape(suggested))
+	}
+	b.tg.Call(ctx, "sendMessage", map[string]any{"chat_id": chat, "text": text, "parse_mode": "HTML", "reply_markup": removeKeyboard()}, nil)
+}
+
+func (b *Bot) savePerson(ctx context.Context, chat, id int64, note string) {
 	b.setWait(chat, "")
-	if id == b.snapshot().Owner {
+	ok := false
+	b.change(func(s *config.Settings) {
+		ok = s.AddPerson(id, note)
+		if ok && s.Access == config.AccessOwner {
+			s.Access = config.AccessList // adding someone means you want the list on
+		}
+	})
+	if !ok {
 		b.tg.Call(ctx, "sendMessage", map[string]any{"chat_id": chat, "text": T("Это ты 🙂", "That is you 🙂"), "reply_markup": removeKeyboard()}, nil)
 		return
 	}
-	b.change(func(s *config.Settings) {
-		for _, a := range s.Allowed {
-			if a == id {
-				return
-			}
-		}
-		s.Allowed = append(s.Allowed, id)
-	})
-	if name == "" {
-		name = strconv.FormatInt(id, 10)
+	who := note
+	if who == "" {
+		who = strconv.FormatInt(id, 10)
 	}
 	b.tg.Call(ctx, "sendMessage", map[string]any{"chat_id": chat, "reply_markup": removeKeyboard(),
 		"text": fmt.Sprintf(T("✅ %s теперь может пользоваться ботом. Пусть найдёт его и нажмёт «Старт».",
-			"✅ %s can use the bot now. Ask them to open it and tap Start."), name)}, nil)
+			"✅ %s can use the bot now. Ask them to open it and tap Start."), who)}, nil)
+	b.showSettings(ctx, chat, 0)
 }
 
 // settingsInput handles what the owner sends after a settings button. true = the message was used.
@@ -261,7 +317,11 @@ func (b *Bot) settingsInput(ctx context.Context, m *Message) bool {
 		if u.Username != "" {
 			name += " @" + u.Username
 		}
-		b.addPerson(ctx, chat, u.UserID, name)
+		if u.UserID == b.snapshot().Owner {
+			b.savePerson(ctx, chat, u.UserID, "")
+			return true
+		}
+		b.askNote(ctx, chat, u.UserID, truncRunes(strings.ReplaceAll(name, ":", " "), 60))
 		return true
 	}
 	what := b.waiting(chat)
@@ -283,6 +343,23 @@ func (b *Bot) settingsInput(ctx context.Context, m *Message) bool {
 		}
 		b.tg.Send(ctx, chat, T("✅ Готово", "✅ Done"), m.MessageID, nil)
 		b.showSettings(ctx, chat, 0)
+	}
+	if strings.HasPrefix(what, "note:") {
+		parts := strings.SplitN(what, ":", 3)
+		id, _ := strconv.ParseInt(parts[1], 10, 64)
+		note := text
+		if note == "-" && len(parts) == 3 {
+			note = parts[2]
+		}
+		if r := []rune(note); len(r) > 60 {
+			note = string(r[:60])
+		}
+		if note == "" || note == "-" {
+			b.tg.Send(ctx, chat, T("Пришли подпись текстом: кто это.", "Send the note as text: who it is."), m.MessageID, nil)
+			return true
+		}
+		b.savePerson(ctx, chat, id, note)
+		return true
 	}
 	switch what {
 	case "name":
@@ -311,12 +388,16 @@ func (b *Bot) settingsInput(ctx context.Context, m *Message) bool {
 		}
 		done(b.setPhoto(ctx, m.Photo[len(m.Photo)-1].FileID))
 	case "add":
-		id, err := strconv.ParseInt(text, 10, 64)
-		if err != nil || id <= 0 {
-			b.tg.Send(ctx, chat, T("Нажми кнопку «Выбрать человека» внизу или пришли числовой ID.", "Tap \"Pick a person\" below or send a numeric ID."), m.MessageID, nil)
+		p, ok := config.ParsePerson(text)
+		if !ok {
+			b.tg.Send(ctx, chat, T("Нажми «Выбрать из контактов» внизу или пришли ID и подпись: 123456789 Мама", "Tap \"Pick from contacts\" below or send an ID and a note: 123456789 Mom"), m.MessageID, nil)
 			return true
 		}
-		b.addPerson(ctx, chat, id, "")
+		if p.Note == "" && p.ID != b.snapshot().Owner {
+			b.askNote(ctx, chat, p.ID, "")
+			return true
+		}
+		b.savePerson(ctx, chat, p.ID, p.Note)
 	default:
 		b.setWait(chat, "")
 		return false

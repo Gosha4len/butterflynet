@@ -145,7 +145,7 @@ func Run(ctx context.Context, l config.Layout) error {
 		pending: map[string]pending{}, settings: s, wait: map[int64]string{}}
 	b.setCommands(ctx)
 	go b.autoUpdate(ctx)
-	log.Printf("GHM Net started: owner + %d, limit %d MB, yt-dlp %s", len(s.Allowed), cfg.Limit>>20, cfg.YtDlp)
+	log.Printf("GHM Net started: access %s, %d in the list, limit %d MB, yt-dlp %s", s.Access, len(s.People), cfg.Limit>>20, cfg.YtDlp)
 	b.run(ctx)
 	log.Print("stopped")
 	return nil
@@ -206,11 +206,13 @@ func (b *Bot) handle(ctx context.Context, u Update) {
 }
 
 func helpText() string {
-	return T("Кидай ссылку: YouTube, Instagram, Pinterest, SoundCloud, Spotify.\n"+
+	return T("Кидай ссылку: YouTube, Instagram, TikTok, VK Видео, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify, Яндекс Музыка.\n"+
+		"Сайта нет в списке? Всё равно кидай: я качаю через yt-dlp, а он знает больше тысячи сайтов.\n"+
 		"Я покажу кнопки качества, выбираешь, и я присылаю файл.\n\n"+
 		"Звук: MP3 320 или оригинал без пережатия (лучше источника не бывает).\n"+
 		"Spotify: нахожу тот же трек на YouTube и присылаю MP3 320 с обложкой из Spotify.",
-		"Send a link: YouTube, Instagram, Pinterest, SoundCloud, Spotify.\n"+
+		"Send a link: YouTube, Instagram, TikTok, VK Video, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify, Yandex Music.\n"+
+			"The site is not in the list? Send it anyway: I download through yt-dlp, and it knows over a thousand sites.\n"+
 			"I show quality buttons, you pick one, I send the file.\n\n"+
 			"Audio: MP3 320 or the original without re-encoding (nothing beats the source).\n"+
 			"Spotify: I find the same track on YouTube and send an MP3 320 with the Spotify cover.")
@@ -249,6 +251,7 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 		log.Printf("sendMessage: %v", err)
 		return
 	}
+	link = unwrap(ctx, link) // a link copied from Yandex or Google search
 	pr, err := b.probe(ctx, link)
 	if err != nil {
 		b.fail(ctx, m.Chat.ID, status, "probe", err)

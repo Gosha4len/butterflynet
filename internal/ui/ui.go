@@ -28,6 +28,8 @@ const (
 	scChecking
 	scToken
 	scOwner
+	scAccess
+	scPeople
 	scConfirm
 	scRunning
 	scResult
@@ -76,6 +78,8 @@ type Model struct {
 	bot      *setup.BotInfo
 	owner    *setup.Person
 	cancel   context.CancelFunc
+	access   string
+	people   []config.Person
 
 	steps  []app.Step
 	events chan tea.Msg
@@ -193,7 +197,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.doc, m.docLogs = msg.checks, msg.logs
 		return m, nil
 	case tea.PasteMsg:
-		if m.scr == scToken && !m.checking {
+		if m.scr == scPeople {
+			m.input = append(m.input, []rune(strings.TrimSpace(msg.Content))...)
+			m.inputErr = ""
+		} else if m.scr == scToken && !m.checking {
 			m.input = append(m.input, []rune(strings.TrimSpace(msg.Content))...)
 			m.inputErr = ""
 		}
@@ -302,10 +309,78 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			setup.Say(context.Background(), m.token, m.owner.Chat, m.s(
 				"👋 Нашёл тебя. Заканчиваю установку на компьютере, через минуту можно кидать ссылки.",
 				"👋 Found you. Finishing the install on the computer, in a minute you can send links."))
-			m.scr = scConfirm
+			m.scr, m.cur = scAccess, 0
 		case m.owner != nil && key == "n":
 			m.owner = nil
 			return m.waitOwner()
+		}
+	case scAccess:
+		modes := []string{config.AccessOwner, config.AccessList, config.AccessAll}
+		switch key {
+		case "up", "k":
+			m.cur = (m.cur + 2) % 3
+		case "down", "j", "tab":
+			m.cur = (m.cur + 1) % 3
+		case "1", "2", "3":
+			m.cur = int(key[0] - '1')
+			fallthrough
+		case "enter":
+			m.access = modes[m.cur]
+			if m.access == config.AccessList {
+				m.scr, m.input, m.inputErr = scPeople, nil, ""
+			} else {
+				m.scr = scConfirm
+			}
+		case "esc":
+			m.scr = scOwner
+		}
+	case scPeople:
+		switch key {
+		case "esc":
+			m.scr, m.input, m.inputErr = scAccess, nil, ""
+		case "enter":
+			line := strings.TrimSpace(string(m.input))
+			if line == "" {
+				m.scr, m.inputErr = scConfirm, ""
+				return m, nil
+			}
+			p, ok := config.ParsePerson(line)
+			switch {
+			case !ok:
+				m.inputErr = m.s("Сначала ID (только цифры), потом подпись: 123456789 Мама", "The ID first (digits only), then a note: 123456789 Mom")
+			case p.Note == "":
+				m.inputErr = m.s("Добавь подпись после ID, чтобы потом знать, кто это: 123456789 Мама", "Add a note after the ID so you know later who it is: 123456789 Mom")
+			case m.owner != nil && p.ID == m.owner.ID:
+				m.inputErr = m.s("Это ты, тебя добавлять не нужно 🙂", "That is you, no need to add yourself 🙂")
+			default:
+				dup := false
+				for i := range m.people {
+					if m.people[i].ID == p.ID {
+						m.people[i].Note, dup = p.Note, true
+					}
+				}
+				if !dup {
+					m.people = append(m.people, p)
+				}
+				m.input, m.inputErr = nil, ""
+			}
+		case "backspace":
+			if len(m.input) > 0 {
+				m.input = m.input[:len(m.input)-1]
+			} else if len(m.people) > 0 {
+				m.people = m.people[:len(m.people)-1]
+			}
+		case "space":
+			m.input = append(m.input, ' ')
+		default:
+			if t := k.Text; t != "" {
+				for _, r := range t {
+					if unicode.IsPrint(r) {
+						m.input = append(m.input, r)
+					}
+				}
+				m.inputErr = ""
+			}
 		}
 	case scConfirm:
 		switch key {
@@ -396,7 +471,7 @@ func (m Model) startRun() (tea.Model, tea.Cmd) {
 	switch m.mode {
 	case "install":
 		m.steps = app.InstallSteps(false)
-		plan := &app.Plan{Lang: m.lang, Token: m.token, Bot: m.bot, Owner: m.owner}
+		plan := &app.Plan{Lang: m.lang, Token: m.token, Bot: m.bot, Owner: m.owner, Access: m.access, People: m.people}
 		work = func() error { return app.Install(context.Background(), l, plan, emit) }
 	case "update":
 		m.steps = app.InstallSteps(true)
@@ -469,6 +544,10 @@ func (m Model) View() tea.View {
 		body = m.viewToken()
 	case scOwner:
 		body = m.viewOwner()
+	case scAccess:
+		body = m.viewAccess()
+	case scPeople:
+		body = m.viewPeople()
 	case scConfirm:
 		body = m.viewConfirm()
 	case scRunning:
@@ -491,7 +570,7 @@ func (m Model) header() string {
 
 // The intro: lines of what a downloader prints run across the screen while the name is typed in the middle.
 var codeWords = []string{"[youtube]", "[instagram]", "[soundcloud]", "[pinterest]", "format=137+140", "1080p", "720p", "avc1", "opus", "m4a",
-	"320k", "frag", "merge", "ffmpeg", "mp4", "-x", "--audio-quality", "dash", "hls", "itag=251", "id3v2", "cover", "eta", "MiB/s"}
+	"320k", "frag", "merge", "ffmpeg", "mp4", "-x", "--audio-quality", "dash", "hls", "itag=251", "id3v2", "cover", "eta", "MiB/s", "[tiktok]", "[yandexmusic]", "[vk]", "[twitch]", "[twitter]"}
 
 func (m Model) viewIntro() string {
 	lines := m.h - 2
@@ -561,14 +640,14 @@ func (m Model) viewMenu() string {
 	if m.installed {
 		b.WriteString(m.s("GHM Net уже стоит на этом компьютере.", "GHM Net is already on this computer.") + "\n\n")
 	} else {
-		b.WriteString(m.s("Свой Telegram-бот, который качает по ссылке:\nYouTube, Instagram, Pinterest, SoundCloud, Spotify.\nРаботает на этом компьютере и отвечает только тебе.",
-			"Your own Telegram bot that downloads by link:\nYouTube, Instagram, Pinterest, SoundCloud, Spotify.\nIt runs on this computer and answers only you.") + "\n\n")
+		b.WriteString(m.s("Свой Telegram-бот, который качает по ссылке:\nYouTube, Instagram, TikTok, VK Видео, Twitch, X,\nPinterest, SoundCloud, Spotify, Яндекс Музыка\nи ещё больше тысячи сайтов через yt-dlp.\nРаботает на этом компьютере, а кто им пользуется, решаешь ты.",
+			"Your own Telegram bot that downloads by link:\nYouTube, Instagram, TikTok, VK Video, Twitch, X,\nPinterest, SoundCloud, Spotify, Yandex Music\nand over a thousand more sites through yt-dlp.\nIt runs on this computer, and you decide who may use it.") + "\n\n")
 	}
 	for i, it := range menuItems {
 		b.WriteString(m.item(i == m.cur, fmt.Sprintf("%d  %s", i+1, m.s(it.ru, it.en)), m.s(it.dru, it.den)))
 	}
 	b.WriteString("\n" + stDim.Render(m.s("↑/↓ · Enter - выбрать · q - выход", "↑/↓ · Enter - choose · q - quit")))
-	b.WriteString("\n" + stDim.Render(m.s("Только для личного использования и тестирования.", "For personal use and testing only.")))
+	b.WriteString("\n" + stDim.Render(m.s("Только для личного использования и тестирования : )", "For personal use and testing only : )")))
 	return stBox.Render(b.String())
 }
 
@@ -684,6 +763,61 @@ func (m Model) viewOwner() string {
 	return stBox.Render(b.String())
 }
 
+func (m Model) accessName(a string) string {
+	switch a {
+	case config.AccessList:
+		return m.s("ты и выбранные люди", "you and chosen people")
+	case config.AccessAll:
+		return m.s("все", "everyone")
+	}
+	return m.s("только ты", "only you")
+}
+
+func (m Model) viewAccess() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	b.WriteString(stTitle.Render(m.s("Кто будет пользоваться ботом?", "Who will use the bot?")) + "\n\n")
+	opts := [][3]string{
+		{m.s("Только я", "Only me"), m.s("бот молча не замечает всех остальных", "the bot silently ignores everyone else"), ""},
+		{m.s("Я и выбранные люди", "Me and chosen people"), m.s("семья, друзья: каждого подписываешь сам", "family, friends: you write a note for each"), ""},
+		{m.s("Все", "Everyone"), m.s("любой, кто найдёт бота, качает через твой компьютер и интернет", "anyone who finds the bot downloads through your computer and internet"), ""},
+	}
+	for i, o := range opts {
+		b.WriteString(m.item(i == m.cur, fmt.Sprintf("%d  %s", i+1, o[0]), o[1]))
+	}
+	b.WriteString("\n" + m.s("Настройки бота в любом случае меняешь только ты.\nПотом всё это меняется в самом боте: /settings → Кто пользуется.",
+		"Only you can change the bot settings either way.\nYou can change all this later in the bot: /settings → Who may use it.") + "\n\n")
+	b.WriteString(stDim.Render(m.s("↑/↓ · Enter - выбрать · Esc - назад", "↑/↓ · Enter - choose · Esc - back")))
+	return stBox.Render(b.String())
+}
+
+func (m Model) viewPeople() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	b.WriteString(stTitle.Render(m.s("Кого пустить", "Who to let in")) + "\n\n")
+	b.WriteString(m.s("Если знаешь Telegram ID, впиши его и подпись, кто это, и нажми Enter:", "If you know a Telegram ID, type it with a note about who it is and press Enter:") + "\n")
+	b.WriteString(stDim.Render(m.s("  например: 123456789 Мама", "  like: 123456789 Mom")) + "\n\n")
+	if len(m.people) > 0 {
+		for _, p := range m.people {
+			fmt.Fprintf(&b, "  %s %s  %s\n", stOK.Render("✓"), p.Note, stDim.Render(fmt.Sprint(p.ID)))
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("  " + stSel.Render("› ") + string(m.input))
+	if m.frame%16 < 8 {
+		b.WriteString(stSel.Render("▌"))
+	}
+	b.WriteString("\n")
+	if m.inputErr != "" {
+		b.WriteString("\n" + stBad.Render("✗ ") + m.inputErr + "\n")
+	}
+	b.WriteString("\n" + m.s("ID не знаешь? Не страшно: после установки в боте /settings → Кто пользуется →\nВыбрать из контактов. Там ID не нужен, подпись тоже пишешь сам.",
+		"Do not know the ID? No problem: after the install, in the bot /settings → Who may use it →\nPick from contacts. No ID needed there, and you write the note yourself too.") + "\n\n")
+	b.WriteString(stDim.Render(m.s("Пустой Enter - дальше · Backspace на пустой строке - убрать последнего · Esc - назад",
+		"Empty Enter - continue · Backspace on an empty line - remove the last · Esc - back")))
+	return stBox.Render(b.String())
+}
+
 func (m Model) viewConfirm() string {
 	var b strings.Builder
 	b.WriteString(m.header() + "\n\n")
@@ -693,11 +827,17 @@ func (m Model) viewConfirm() string {
 		{m.s("Бот", "Bot"), "@" + m.bot.Username},
 		{m.s("Хозяин", "Owner"), fmt.Sprintf("%s (ID %d)", m.owner.FirstName, m.owner.ID)},
 		{m.s("Язык бота", "Bot language"), map[string]string{"ru": "Русский", "en": "English"}[m.lang]},
+		{m.s("Доступ", "Access"), m.accessName(m.access)},
 		{m.s("Программа", "Program"), l.App},
 		{m.s("Настройки", "Settings"), l.State},
 	}
 	for _, r := range rows {
 		fmt.Fprintf(&b, "  %-12s %s\n", stDim.Render(r[0]), r[1])
+	}
+	if m.access == config.AccessList {
+		for _, p := range m.people {
+			fmt.Fprintf(&b, "  %-12s • %s %s\n", "", p.Note, stDim.Render(fmt.Sprint(p.ID)))
+		}
 	}
 	b.WriteString("\n" + m.s("Скачаю с официальных страниц и сверю контрольные суммы:\n  yt-dlp, deno, ffmpeg (около 200 МБ)", "I will download from the official pages and check the sums:\n  yt-dlp, deno, ffmpeg (about 200 MB)") + "\n")
 	b.WriteString(m.s("Бот запустится сам и будет включаться вместе с компьютером.", "The bot will start by itself and come up with the computer.") + "\n\n")

@@ -1,7 +1,7 @@
 package bot
 
 // Разбор ссылки и скачивание через официальный файл yt-dlp (yt-dlp_linux_aarch64).
-// yt-dlp - YouTube, Instagram, Pinterest, SoundCloud и сотни других сайтов.
+// yt-dlp - YouTube, Instagram, TikTok, Pinterest, SoundCloud, Yandex Music and hundreds of other sites.
 
 import (
 	"bufio"
@@ -192,6 +192,11 @@ func videoChoices(formats []ytFormat, maxP int) []Choice {
 func reason(stderr string) string {
 	low := strings.ToLower(stderr)
 	switch {
+	case strings.Contains(low, "yandexmusic") && (strings.Contains(low, "451") || strings.Contains(low, "country") || strings.Contains(low, "region") || strings.Contains(low, "geo")):
+		return T("Яндекс Музыка не работает из страны, где стоит этот компьютер. Она открывается только в России и некоторых странах СНГ.",
+			"Yandex Music does not work from the country this computer is in. It opens only in Russia and some CIS countries.")
+	case strings.Contains(low, "geo restrict"), strings.Contains(low, "not available in your country"), strings.Contains(low, "from your location"):
+		return T("Сайт не отдаёт это в страну, где стоит этот компьютер.", "The site does not serve this to the country this computer is in.")
 	case strings.Contains(low, "unsupported url"):
 		return T("Этот сайт или тип ссылки не поддерживается.", "This site or link type is not supported.")
 	case strings.Contains(low, "login"), strings.Contains(low, "rate-limit"),

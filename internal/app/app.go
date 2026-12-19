@@ -52,6 +52,9 @@ type Plan struct {
 	Token string
 	Bot   *setup.BotInfo
 	Owner *setup.Person
+	// who may use the bot: config.AccessOwner, AccessList or AccessAll, and the people with notes
+	Access string
+	People []config.Person
 }
 
 func Layout() (config.Layout, error) { return config.Detect() }
@@ -212,9 +215,12 @@ func Install(ctx context.Context, l config.Layout, p *Plan, emit func(Event)) er
 		if err := config.WriteToken(l.TokenFile(), p.Token); err != nil {
 			return err
 		}
-		s := &config.Settings{Lang: p.Lang, Owner: p.Owner.ID}
+		s := &config.Settings{Lang: p.Lang, Owner: p.Owner.ID, Access: p.Access}
 		if old, err := config.LoadSettings(l.SettingsFile()); err == nil {
-			s.Allowed, s.MaxP, s.BotAPIURL = old.Allowed, old.MaxP, old.BotAPIURL // a reinstall keeps the people list
+			s.People, s.MaxP, s.BotAPIURL = old.People, old.MaxP, old.BotAPIURL // a reinstall keeps the people list
+		}
+		for _, x := range p.People {
+			s.AddPerson(x.ID, x.Note)
 		}
 		s.Defaults()
 		return config.SaveSettings(l.SettingsFile(), s)
@@ -327,7 +333,8 @@ func Doctor(ctx context.Context, l config.Layout) ([]Check, string) {
 	s, err := config.LoadSettings(l.SettingsFile())
 	add("Настройки", "Settings", err == nil && s.Owner != 0, "")
 	if err == nil {
-		add("Людей с доступом (кроме хозяина)", "People with access (besides the owner)", true, fmt.Sprint(len(s.Allowed)))
+		mode := map[string][2]string{config.AccessOwner: {"только хозяин", "only the owner"}, config.AccessList: {"хозяин и список", "the owner and the list"}, config.AccessAll: {"все", "everyone"}}[s.Access]
+		add("Кто пользуется: "+mode[0], "Who may use it: "+mode[1], true, fmt.Sprintf("%d in the list", len(s.People)))
 	}
 	token, err := config.ReadToken(l.TokenFile())
 	if err != nil {
