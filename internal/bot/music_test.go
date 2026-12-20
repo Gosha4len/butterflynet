@@ -131,3 +131,107 @@ func TestNoWatermark(t *testing.T) {
 		t.Fatalf("noMark: %s", got)
 	}
 }
+
+func TestMetaFromCand(t *testing.T) {
+	q, _ := textQuery("Скриптонит положение")
+	cases := map[string][2]string{
+		"Скриптонит - Положение":                        {"Скриптонит", "Положение"},
+		"Скриптонит - Положение (Official Video)":       {"Скриптонит", "Положение"},
+		"Скриптонит — Положение [Lyrics] | Альбом 2017": {"Скриптонит", "Положение"},
+		"Скриптонит – Положение (клип 2017)":            {"Скриптонит", "Положение"},
+		"Положение": {"", "Положение"},
+	}
+	for in, want := range cases {
+		got := metaFromCand(ytCand{Title: in}, q)
+		if got.artist() != want[0] || got.Title != want[1] {
+			t.Errorf("%q: got %q / %q", in, got.artist(), got.Title)
+		}
+	}
+	// часть названия в скобках, не приписка, остаётся
+	if got := metaFromCand(ytCand{Title: "Artist - Song (feat. Someone)"}, q); got.Title != "Song (feat. Someone)" {
+		t.Errorf("feat: %q", got.Title)
+	}
+}
+
+func TestTextSearchWithoutDash(t *testing.T) {
+	q, _ := textQuery("Скриптонит положение")
+	if _, sure := score(q, ytCand{Title: "Скриптонит - Положение", Channel: "Кто-то неизвестный )", Duration: 200}); !sure {
+		t.Fatal("all words found: must be sure")
+	}
+	if _, sure := score(q, ytCand{Title: "Скриптонит - Вечеринка", Channel: "Скриптонит", Duration: 200}); sure {
+		t.Fatal("a different song must not be sure")
+	}
+}
+
+func TestCatalogMatch(t *testing.T) {
+	raw := "Скриптонит положение"
+	if !catalogMatch(raw, spTrack{Title: "Положение", Artists: []string{"Скриптонит"}}) {
+		t.Fatal("exact")
+	}
+	if catalogMatch(raw, spTrack{Title: "Положение", Artists: []string{"DIOR & samo"}}) {
+		t.Fatal("other artist")
+	}
+	if catalogMatch(raw, spTrack{Title: "Polozhenie (Izzamuzzic Remix)", Artists: []string{"Скриптонит"}}) {
+		t.Fatal("remix not asked")
+	}
+	if !catalogMatch("Love options bestie", spTrack{Title: "Love Options", Artists: []string{"BESTie"}}) {
+		t.Fatal("bestie")
+	}
+}
+
+// LIVE=1: настоящие каталоги на запросах из жизни.
+func TestLiveCatalog(t *testing.T) {
+	if os.Getenv("LIVE") == "" {
+		t.Skip("LIVE=1")
+	}
+	for raw, want := range map[string]string{"Скриптонит положение": "Скриптонит - Положение", "Love options bestie": "BESTie - Love Options"} {
+		q, _ := textQuery(raw)
+		got := catalogTrack(context.Background(), raw, q)
+		if got.display() != want || got.DurMS == 0 || got.Cover == "" {
+			t.Errorf("%s: got %q (%s, %d ms, cover %v)", raw, got.display(), got.Source, got.DurMS, got.Cover != "")
+		}
+	}
+}
+
+func TestInstrumentalSkipped(t *testing.T) {
+	raw := "Love options bestie"
+	if catalogMatch(raw, spTrack{Title: "Love Options (inst)", Artists: []string{"BESTie"}}) {
+		t.Fatal("inst must be skipped")
+	}
+	q := spTrack{Title: "Love Options", Artists: []string{"BESTie"}, DurMS: 194067, Full: true, Source: "apple"}
+	s1, _ := score(q, ytCand{Title: "BESTie - Love Options", Channel: "BESTie - Topic", Duration: 194})
+	s2, _ := score(q, ytCand{Title: "BESTie - Love Options (Inst.)", Channel: "BESTie - Topic", Duration: 192})
+	s3, _ := score(q, ytCand{Title: "BESTie 베스티 - 연애의 조건 MR", Channel: "fan", Duration: 193})
+	if s1 >= s2 || s1 >= s3 {
+		t.Fatalf("original must win: %v %v %v", s1, s2, s3)
+	}
+}
+
+func TestArtistWordNotPenalized(t *testing.T) {
+	q := spTrack{Title: "After Dark", Artists: []string{"Mr.Kitty"}, DurMS: 257000, Full: true}
+	_, sure := score(q, ytCand{Title: "Mr.Kitty - After Dark", Channel: "Mr.Kitty - Topic", Duration: 257})
+	if !sure {
+		t.Fatal("must be sure")
+	}
+	s1, _ := score(q, ytCand{Title: "Mr.Kitty - After Dark", Channel: "Mr.Kitty - Topic", Duration: 257})
+	if s1 > 10 {
+		t.Fatalf("artist word penalized: %v", s1)
+	}
+}
+
+// YTDLP=<путь к yt-dlp> Q=<запрос>: какие варианты покажет бот.
+func TestLiveTextProbe(t *testing.T) {
+	yt, q := os.Getenv("YTDLP"), os.Getenv("Q")
+	if yt == "" || q == "" {
+		t.Skip("YTDLP, Q")
+	}
+	b := &Bot{cfg: &Config{YtDlp: yt}}
+	tq, _ := textQuery(q)
+	pr := b.textProbe(context.Background(), q, tq)
+	if pr == nil {
+		t.Fatal("nothing")
+	}
+	for _, c := range pr.Choices {
+		t.Logf("%s  [%s]", c.Label, c.Mode)
+	}
+}

@@ -99,6 +99,7 @@ type itunesItem struct {
 	CollectionName string `json:"collectionName"`
 	TrackTimeMS    int    `json:"trackTimeMillis"`
 	Artwork        string `json:"artworkUrl100"`
+	TrackView      string `json:"trackViewUrl"`
 }
 
 func appleTracks(ctx context.Context, raw string, max int) (string, []spTrack, error) {
@@ -478,4 +479,129 @@ func textQuery(text string) (spTrack, bool) {
 	}
 	t.Title = text
 	return t, true
+}
+
+// ---------- поиск по названию в каталогах ----------
+
+// catalogTrack: человек написал название («Скриптонит положение»). Сначала спрашиваем каталоги
+// Deezer и Apple, что это за песня: оттуда точные исполнитель, название, длительность и обложка.
+// По длительности потом отличаем студийный трек от выступления. Берём ответ, только если в нём
+// есть все слова запроса и нет ремикса или кавера, которых не просили; иначе ищем как раньше.
+func catalogTrack(ctx context.Context, raw string, q spTrack) spTrack {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	type res struct {
+		i      int
+		tracks []spTrack
+	}
+	ch := make(chan res, 2)
+	go func() {
+		var d struct {
+			Data []deezerTrack `json:"data"`
+		}
+		getJSON(ctx, "https://api.deezer.com/search?"+url.Values{"q": {raw}, "limit": {"5"}}.Encode(), &d)
+		var out []spTrack
+		for _, t := range d.Data {
+			if t.Readable || t.ID != 0 {
+				out = append(out, t.track("", ""))
+			}
+		}
+		ch <- res{0, out}
+	}()
+	go func() {
+		var a struct {
+			Results []itunesItem `json:"results"`
+		}
+		getJSON(ctx, "https://itunes.apple.com/search?"+url.Values{"term": {raw}, "entity": {"song"}, "limit": {"5"}}.Encode(), &a)
+		var out []spTrack
+		for _, r := range a.Results {
+			if r.TrackName == "" {
+				continue
+			}
+			out = append(out, spTrack{
+				ID: strconv.FormatInt(r.TrackID, 10), Title: r.TrackName, Artists: []string{r.ArtistName},
+				DurMS: r.TrackTimeMS, Album: r.CollectionName, Full: true, Source: "apple", Page: r.TrackView,
+				Cover: strings.Replace(r.Artwork, "100x100bb", "600x600bb", 1),
+			})
+		}
+		ch <- res{1, out}
+	}()
+	lists := make([][]spTrack, 2)
+	for range 2 {
+		r := <-ch
+		lists[r.i] = r.tracks
+	}
+	for _, list := range lists { // Deezer первым, потом Apple
+		for _, t := range list {
+			if catalogMatch(raw, t) {
+				return t
+			}
+		}
+	}
+	return q
+}
+
+// catalogMatch: в найденном есть все слова запроса, и нет приписок (remix, live…), которых не было в запросе.
+func catalogMatch(raw string, t spTrack) bool {
+	if t.Title == "" || !allWords(raw, t.artist()+" "+t.Title) {
+		return false
+	}
+	for _, w := range badWords {
+		if hasWord(t.Title, w) && !hasWord(raw, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// textProbe: человек написал слова без ссылки. Это может быть песня, а может мем или ролик,
+// бот этого не знает, поэтому не гадает, а показывает варианты: песню из каталога (если нашлась)
+// и первые видео с YouTube. Выбранное видео дальше идёт как обычная ссылка: качество или MP3.
+func (b *Bot) textProbe(ctx context.Context, raw string, q spTrack) *Probe {
+	var song spTrack
+	var cands []ytCand
+	done := make(chan struct{})
+	go func() {
+		song = catalogTrack(ctx, raw, q)
+		close(done)
+	}()
+	cands, _ = b.siteSearch(ctx, "ytsearch5:", "youtube", raw)
+	<-done
+	pr := &Probe{Title: "🔍 " + raw, Confirm: true, Cols: 1, Ask: T("Что из этого?", "Which one?")}
+	if song.Source != "text" { // каталог узнал песню
+		pr.Spotify = []spTrack{song}
+		pr.Choices = append(pr.Choices, Choice{
+			Label: "🎵 " + truncRunes(song.display(), 40) + clock(float64(song.DurMS)/1000) + " · MP3",
+			Mode:  "spotify",
+		})
+	}
+	for _, c := range cands {
+		if c.ID == "" || len(pr.Choices) >= 6 {
+			continue
+		}
+		pr.Choices = append(pr.Choices, Choice{
+			Label: "▶️ " + truncRunes(c.Title, 40) + clock(c.Duration),
+			Mode:  "pick", Fmt: c.link(),
+		})
+	}
+	if len(pr.Choices) == 0 {
+		return nil
+	}
+	if len(pr.Spotify) == 0 { // без песни первая кнопка не выделяется отдельной строкой
+		pr.Cols = 0
+		pr.OneCol = true
+	}
+	return pr
+}
+
+// clock: « · 3:14» или пусто.
+func clock(sec float64) string {
+	if sec <= 0 {
+		return ""
+	}
+	s := int(sec + 0.5)
+	if s >= 3600 {
+		return fmt.Sprintf(" · %d:%02d:%02d", s/3600, s/60%60, s%60)
+	}
+	return fmt.Sprintf(" · %d:%02d", s/60, s%60)
 }

@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"os/exec"
@@ -28,7 +29,28 @@ func (f *Failed) Error() string { return f.Msg }
 type Choice struct {
 	Label string // текст кнопки
 	Mode  string // video | mp3 | orig | best | spotify | insta
-	Fmt   string // строка формата yt-dlp (для video)
+	Fmt   string // строка формата yt-dlp (для video), номер части (для insta)
+
+	How    bool // уже спросили, как отправить
+	AsFile bool // фото и видео - документом: Telegram их не пережимает
+}
+
+// needsHow: фото и видео - спросить «сжатием или файлом». Музыку Telegram не пережимает, её не спрашиваем.
+func needsHow(c Choice) bool {
+	return !c.How && (c.Mode == "video" || c.Mode == "best" || c.Mode == "insta")
+}
+
+// howProbe - второй вопрос: как отправить выбранное.
+func howProbe(pr *Probe, c Choice) *Probe {
+	media, file := c, c
+	media.How, file.How, file.AsFile = true, true, true
+	media.Label = T("🖼 Обычно, со сжатием", "🖼 As usual, compressed")
+	file.Label = T("📎 Файлом, оригинал", "📎 As a file, original")
+	np := *pr
+	np.Confirm, np.Cols = true, 0
+	np.Ask = T("Как отправить?", "How to send it?")
+	np.Choices = []Choice{media, file}
+	return &np
 }
 
 type Probe struct {
@@ -37,6 +59,9 @@ type Probe struct {
 	Choices []Choice
 	Spotify []spTrack // треки Spotify (Mode spotify)
 	Insta   []igMedia // части поста Instagram (Mode insta)
+	Ask     string    // свой вопрос над кнопками вместо «Выбери качество»
+	Cols    int       // кнопок в ряд после первой (0 - по две)
+	OneCol  bool      // все кнопки по одной в ряд (длинные названия)
 	Confirm bool      // спросить кнопкой, даже если вариант один (альбом/плейлист)
 }
 
@@ -207,6 +232,13 @@ func reason(stderr string) string {
 		return T("Сайт не отдаёт это в страну, где стоит этот компьютер.", "The site does not serve this to the country this computer is in.")
 	case strings.Contains(low, "unsupported url"):
 		return T("Этот сайт или тип ссылки не поддерживается.", "This site or link type is not supported.")
+	case strings.Contains(low, "[instagram]") && strings.Contains(low, "no video formats"):
+		return T("Инста сейчас не отдала этот пост. Попробуй ещё раз через минуту.",
+			"Instagram did not give this post right now. Try again in a minute.")
+	case strings.Contains(low, "follow this account"), strings.Contains(low, "registered users"),
+		strings.Contains(low, "private account"):
+		return T("Этот аккаунт закрыт, к сожалению, мы не можем это скачать.",
+			"This account is private, sorry, we cannot download it.")
 	case strings.Contains(low, "login"), strings.Contains(low, "rate-limit"),
 		strings.Contains(low, "rate limit"), strings.Contains(low, "sign in"):
 		return T("Сайт просит войти в аккаунт (Instagram так иногда делает). Попробуй позже ещё раз.", "The site asks to log in (Instagram does this sometimes). Try again later.")
@@ -292,9 +324,18 @@ func (b *Bot) probe(ctx context.Context, link string) (*Probe, error) {
 	}
 	var insta []igMedia
 	var owner string
-	if code := instaShortcode(link); code != "" {
+	code := instaShortcode(link)
+	if code == "" {
+		if code = instaResolve(ctx, link); code == "" && isInstagram(link) {
+			log.Printf("instagram: no post code in %s", link)
+		}
+	}
+	if code != "" {
 		var err error
-		if insta, owner, err = instaPost(ctx, code); err == nil && hasPhoto(insta) {
+		insta, owner, err = instaPost(ctx, code)
+		if err != nil {
+			log.Printf("instagram %s: %v", code, err)
+		} else if hasPhoto(insta) {
 			return instaProbe(link, insta, owner, b.cfg.MaxItems), nil
 		}
 	}
@@ -399,7 +440,7 @@ func (b *Bot) download(ctx context.Context, pr *Probe, ch Choice, dir string, pr
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	if ch.Mode == "insta" {
-		return instaDownload(ctx, pr, dir, progress)
+		return instaDownload(ctx, pr, ch, dir, progress)
 	}
 	args := append(b.commonArgs(), modeArgs(ch)...)
 	args = append(args,
@@ -447,9 +488,10 @@ func (b *Bot) runYtDlp(ctx context.Context, args []string, progress func(string)
 		return "", err
 	}
 	sc := bufio.NewScanner(stdout)
+	pt := &progTrack{}
 	for sc.Scan() {
 		if s, ok := strings.CutPrefix(sc.Text(), "@@"); ok {
-			if t := progressText(s); t != "" {
+			if t := pt.text(s); t != "" {
 				progress(t)
 			}
 		}
@@ -467,7 +509,17 @@ func num(s string) float64 {
 }
 
 // progressText: «downloaded|total|estimate|speed» → «45% из 30 МБ · 5.1 МБ/с».
-func progressText(s string) string {
+// progTrack делает ход скачивания ровным. yt-dlp качает видео и звук отдельными файлами
+// (на втором счёт начинается с нуля), а у роликов из кусков оценка размера по ходу растёт
+// (процент проседает). Новый файл показываем как «часть 2», внутри файла процент назад не идёт.
+type progTrack struct {
+	part     int
+	lastDone float64
+	lastPct  float64
+	maxTotal float64
+}
+
+func (pt *progTrack) text(s string) string {
 	p := strings.Split(s, "|")
 	if len(p) != 4 {
 		return ""
@@ -476,18 +528,38 @@ func progressText(s string) string {
 	if total == 0 {
 		total = num(p[2])
 	}
+	if pt.part == 0 {
+		pt.part = 1
+	}
+	if pt.lastDone > 0 && done < pt.lastDone/2 { // начался следующий файл
+		pt.part++
+		pt.lastPct, pt.maxTotal = 0, 0
+	}
+	pt.lastDone = done
 	var parts []string
+	if pt.part > 1 {
+		parts = append(parts, fmt.Sprintf(T("часть %d", "part %d"), pt.part))
+	}
 	if total > 0 {
 		if done >= total {
 			return T("собираю файл…", "putting the file together…")
 		}
-		parts = append(parts, fmt.Sprintf(T("%.0f%% из %.0f МБ", "%.0f%% of %.0f MB"), done*100/total, total/1e6))
+		pct := done * 100 / total
+		if pct < pt.lastPct {
+			pct = pt.lastPct
+		}
+		pt.lastPct = pct
+		pt.maxTotal = max(pt.maxTotal, total)
+		parts = append(parts, fmt.Sprintf(T("%.0f%% из %.0f МБ", "%.0f%% of %.0f MB"), pct, pt.maxTotal/1e6))
 	}
 	if speed > 0 {
 		parts = append(parts, fmt.Sprintf(T("%.1f МБ/с", "%.1f MB/s"), speed/1e6))
 	}
 	return strings.Join(parts, " · ")
 }
+
+// progressText - один кусок хода без памяти (для тестов и одиночных строк).
+func progressText(s string) string { return (&progTrack{}).text(s) }
 
 func clearDir(dir string) {
 	ents, _ := os.ReadDir(dir)

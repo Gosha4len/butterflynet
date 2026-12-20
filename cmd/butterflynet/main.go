@@ -102,6 +102,7 @@ func runBot(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	bot.Version = app.Version
 	if err := bot.Run(ctx, l); err != nil {
 		log.Print(err)
 		return 1

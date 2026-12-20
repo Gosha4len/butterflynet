@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -54,6 +55,15 @@ type igNode struct {
 	} `json:"edge_sidecar_to_children"`
 }
 
+func isInstagram(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "instagram.com" || strings.HasSuffix(h, ".instagram.com")
+}
+
 // instaShortcode достаёт код поста из ссылки instagram.com/p/…, /reel/…, /tv/….
 func instaShortcode(raw string) string {
 	u, err := url.Parse(raw)
@@ -66,6 +76,48 @@ func instaShortcode(raw string) string {
 	}
 	if m := instaCode.FindStringSubmatch(u.Path); m != nil {
 		return m[1]
+	}
+	return ""
+}
+
+// instaResolve: короткие ссылки (instagram.com/share/…) не содержат код поста, Инста перенаправляет
+// на настоящий адрес. Идём по перенаправлению и берём код оттуда, в том числе из ?next= страницы входа.
+func instaResolve(ctx context.Context, raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	h := strings.ToLower(u.Hostname())
+	if h != "instagram.com" && !strings.HasSuffix(h, ".instagram.com") {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	seen := []*url.URL{}
+	client := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		seen = append(seen, req.URL)
+		if len(via) >= 5 {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", instaUA)
+	if resp, err := client.Do(req); err == nil {
+		resp.Body.Close()
+	}
+	for _, s := range seen {
+		if code := instaShortcode(s.String()); code != "" {
+			return code
+		}
+		if next := s.Query().Get("next"); next != "" {
+			if code := instaShortcode("https://www.instagram.com" + next); code != "" {
+				return code
+			}
+		}
 	}
 	return ""
 }
@@ -130,10 +182,31 @@ func instaGet(ctx context.Context, raw string) (*http.Response, error) {
 }
 
 // instaPost читает пост. Ошибка значит только «не вышло», дальше пробуем yt-dlp.
+// Инста иногда отдаёт страницу без поста (много запросов подряд), поэтому два вида страницы
+// и короткая пауза между ними.
 func instaPost(ctx context.Context, code string) ([]igMedia, string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	var lastErr error
+	for i, kind := range []string{"embed/captioned/", "embed/"} {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, "", ctx.Err()
+			case <-time.After(700 * time.Millisecond):
+			}
+		}
+		media, owner, err := instaPage(ctx, "https://www.instagram.com/p/"+code+"/"+kind)
+		if err == nil {
+			return media, owner, nil
+		}
+		lastErr = err
+	}
+	return nil, "", lastErr
+}
+
+func instaPage(ctx context.Context, raw string) ([]igMedia, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	resp, err := instaGet(ctx, "https://www.instagram.com/p/"+code+"/embed/captioned/")
+	resp, err := instaGet(ctx, raw)
 	if err != nil {
 		return nil, "", err
 	}
@@ -144,7 +217,7 @@ func instaPost(ctx context.Context, code string) ([]igMedia, string, error) {
 	}
 	media, owner := parseInstaEmbed(string(body))
 	if len(media) == 0 {
-		return nil, "", fmt.Errorf("instagram: no media on the embed page")
+		return nil, "", fmt.Errorf("no media on %s (%d bytes, final %s)", raw, len(body), resp.Request.URL.Redacted())
 	}
 	return media, owner, nil
 }
@@ -158,6 +231,7 @@ func hasPhoto(ms []igMedia) bool {
 	return false
 }
 
+// instaProbe: несколько частей - сначала «что» (все или номер), потом общий вопрос «как отправить».
 func instaProbe(link string, media []igMedia, owner string, max int) *Probe {
 	if len(media) > max {
 		media = media[:max]
@@ -166,20 +240,45 @@ func instaProbe(link string, media []igMedia, owner string, max int) *Probe {
 	if owner != "" {
 		title += " · @" + owner
 	}
-	label := T("🖼 Картинка", "🖼 Picture")
-	switch {
-	case len(media) > 1:
-		label = fmt.Sprintf(T("📥 Всё (%d)", "📥 All (%d)"), len(media))
-	case media[0].Video:
-		label = T("🎬 Видео", "🎬 Video")
+	pr := &Probe{URL: link, Title: title, Insta: media}
+	if len(media) == 1 {
+		label := T("🖼 Картинка", "🖼 Picture")
+		if media[0].Video {
+			label = T("🎬 Видео", "🎬 Video")
+		}
+		pr.Choices = []Choice{{Label: label, Mode: "insta", Fmt: "all"}}
+		return pr
 	}
-	return &Probe{URL: link, Title: title, Insta: media, Choices: []Choice{{Label: label, Mode: "insta"}}}
+	pr.Confirm, pr.Cols = true, 5
+	pr.Ask = T("Что скачать?", "What to download?")
+	pr.Choices = []Choice{{Label: fmt.Sprintf(T("📥 Все (%d)", "📥 All (%d)"), len(media)), Mode: "insta", Fmt: "all"}}
+	for i, m := range media {
+		icon := "🖼"
+		if m.Video {
+			icon = "🎬"
+		}
+		pr.Choices = append(pr.Choices, Choice{Label: fmt.Sprintf("%s %d", icon, i+1), Mode: "insta", Fmt: strconv.Itoa(i + 1)})
+	}
+	return pr
 }
 
-// instaDownload качает части поста по прямым ссылкам (только с серверов Инсты).
-func instaDownload(ctx context.Context, pr *Probe, dir string, progress func(string)) ([]Item, error) {
+// instaPick: какие части качать по Fmt выбора ("all" или номер с 1).
+func instaPick(pr *Probe, sel string) (picked []igMedia, first int) {
+	if n, err := strconv.Atoi(sel); err == nil && n >= 1 && n <= len(pr.Insta) {
+		return pr.Insta[n-1 : n], n - 1
+	}
+	return pr.Insta, 0
+}
+
+// instaDownload качает выбранные части поста по прямым ссылкам (только с серверов Инсты).
+func instaDownload(ctx context.Context, pr *Probe, ch Choice, dir string, progress func(string)) ([]Item, error) {
+	picked, first := instaPick(pr, ch.Fmt)
+	name := "instagram"
+	if code := instaShortcode(pr.URL); code != "" {
+		name += "_" + code
+	}
 	var items []Item
-	for i, m := range pr.Insta {
+	for i, m := range picked {
 		u, err := url.Parse(m.URL)
 		if err != nil || u.Scheme != "https" || !instaCDN(u.Hostname()) {
 			continue
@@ -188,10 +287,10 @@ func instaDownload(ctx context.Context, pr *Probe, dir string, progress func(str
 		if m.Video {
 			ext, kind = "mp4", "video"
 		}
-		if len(pr.Insta) > 1 {
-			progress(fmt.Sprintf("%d/%d", i+1, len(pr.Insta)))
+		if len(picked) > 1 {
+			progress(fmt.Sprintf("%d/%d", i+1, len(picked)))
 		}
-		path := filepath.Join(dir, fmt.Sprintf("instagram_%02d.%s", i+1, ext))
+		path := filepath.Join(dir, fmt.Sprintf("%s_%02d.%s", name, first+i+1, ext))
 		if err := saveURL(ctx, m.URL, path); err != nil {
 			return nil, &Failed{T("Инста не отдала файл, попробуй ещё раз.", "Instagram did not give the file, try again.")}
 		}

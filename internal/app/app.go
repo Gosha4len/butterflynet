@@ -4,13 +4,17 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/Gosha4len/butterflynet/internal/config"
@@ -38,6 +42,7 @@ type Step struct {
 	RU, EN string
 	State  State
 	Note   string // e.g. "37% of 98 MB" or the error
+	NoteEN string // the note in English when it is words, not numbers (Note is then Russian)
 }
 
 // Event goes to the screen while work runs.
@@ -65,6 +70,20 @@ func Installed(l config.Layout) bool {
 	return err == nil || service.Installed()
 }
 
+// InstalledVersion asks the installed program for its version ("" if it does not answer).
+func InstalledVersion(l config.Layout) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, l.Exe(), "version").Output()
+	if err != nil {
+		return ""
+	}
+	if f := strings.Fields(string(out)); len(f) >= 2 && f[0] == "butterflyNET" {
+		return f[1]
+	}
+	return ""
+}
+
 // CheckNet: can we reach Telegram and GitHub at all?
 func CheckNet(ctx context.Context) error {
 	for _, host := range []string{"api.telegram.org:443", "github.com:443"} {
@@ -76,6 +95,60 @@ func CheckNet(ctx context.Context) error {
 		c.Close()
 	}
 	return nil
+}
+
+// sameProgram: the installed program is byte for byte this one.
+func sameProgram(l config.Layout) bool {
+	self, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	a, err1 := fileSum(self)
+	b, err2 := fileSum(l.Exe())
+	return err1 == nil && err2 == nil && a == b
+}
+
+func fileSum(p string) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// RestartSteps / Restart: the menu item that restarts the bot without changing anything.
+func RestartSteps() []Step {
+	return []Step{
+		{ID: "restart", RU: "Перезапустить бота", EN: "Restart the bot"},
+		{ID: "check", RU: "Проверка: бот запустился", EN: "Check: the bot started"},
+	}
+}
+
+func Restart(l config.Layout, emit func(Event)) error {
+	r := &runner{steps: RestartSteps(), emit: emit}
+	if err := r.do(0, service.Restart); err != nil {
+		return err
+	}
+	return r.do(1, func() error { return waitRunning(l) })
+}
+
+// waitRunning: the bot is still running after a few seconds = it did not crash at start.
+func waitRunning(l config.Layout) error {
+	for i := 0; i < 15; i++ {
+		time.Sleep(time.Second)
+		if service.Running() && i >= 4 {
+			return nil
+		}
+	}
+	if logs := service.Logs(l, 5); logs != "" {
+		return errors.New(logs)
+	}
+	return errors.New("the bot did not start")
 }
 
 // copySelf puts this very program into the install folder (on update too).
@@ -117,7 +190,15 @@ type runner struct {
 }
 
 func (r *runner) set(i int, st State, note string) {
-	r.steps[i].State, r.steps[i].Note = st, note
+	r.steps[i].State, r.steps[i].Note, r.steps[i].NoteEN = st, note, ""
+	if r.emit != nil {
+		r.emit(Event{i, r.steps[i]})
+	}
+}
+
+// say marks step i done with a note in both languages.
+func (r *runner) say(i int, st State, ru, en string) {
+	r.steps[i].State, r.steps[i].Note, r.steps[i].NoteEN = st, ru, en
 	if r.emit != nil {
 		r.emit(Event{i, r.steps[i]})
 	}
@@ -172,20 +253,27 @@ func InstallSteps(update bool) []Step {
 }
 
 // Install does a fresh install (plan filled) or an update (plan nil: token and settings are kept).
-func Install(ctx context.Context, l config.Layout, p *Plan, emit func(Event)) error {
+// An update touches only what changed: the same program is not copied again, tools of the latest
+// version are not downloaded again, and if nothing changed the running bot is not restarted.
+// restarted says whether the bot was (re)started.
+func Install(ctx context.Context, l config.Layout, p *Plan, emit func(Event)) (restarted bool, err error) {
 	update := p == nil
 	r := &runner{steps: InstallSteps(update), emit: emit}
 	if err := r.do(0, func() error { return service.Prepare(l) }); err != nil {
-		return err
+		return false, err
 	}
-	if err := r.do(1, func() error {
+	progSame := update && sameProgram(l)
+	if progSame {
+		r.say(1, Done, Version+", без изменений", Version+", unchanged")
+	} else if err := r.do(1, func() error {
 		if update || service.Installed() {
 			service.Stop()
 		}
 		return copySelf(l)
 	}); err != nil {
-		return err
+		return false, err
 	}
+	before := tools.Load(l)
 	idx := map[string]int{"yt-dlp": 2, "deno": 3, "ffmpeg": 4, "ffprobe": 4}
 	var toolErr error
 	for _, i := range []int{2, 3, 4} {
@@ -203,8 +291,11 @@ func Install(ctx context.Context, l config.Layout, p *Plan, emit func(Event)) er
 		r.set(i, Done, versionNote(l, tool))
 	})
 	if toolErr != nil {
-		return toolErr
+		return false, toolErr
 	}
+	after := tools.Load(l)
+	toolsSame := before.YtDlp == after.YtDlp && before.Deno == after.Deno && before.FFmpeg == after.FFmpeg &&
+		before.YtDlpExe == after.YtDlpExe && before.FFmpegPath == after.FFmpegPath
 	if err := r.do(5, func() error {
 		if update {
 			if _, err := config.LoadSettings(l.SettingsFile()); err != nil {
@@ -225,10 +316,15 @@ func Install(ctx context.Context, l config.Layout, p *Plan, emit func(Event)) er
 		s.Defaults()
 		return config.SaveSettings(l.SettingsFile(), s)
 	}); err != nil {
-		return err
+		return false, err
 	}
 	if !update {
 		setup.Profile(ctx, p.Token, "", "", p.Lang) // descriptions only; the name stays as made in @BotFather
+	}
+	if update && progSame && toolsSame && service.UnitCurrent(l) && service.Running() {
+		r.say(6, Done, "ничего не изменилось, бота не трогал", "nothing changed, the bot was left alone")
+		r.say(7, Done, "работает", "running")
+		return false, nil
 	}
 	if err := r.do(6, func() error {
 		if err := service.Own(l); err != nil {
@@ -236,20 +332,9 @@ func Install(ctx context.Context, l config.Layout, p *Plan, emit func(Event)) er
 		}
 		return service.Install(l)
 	}); err != nil {
-		return err
+		return false, err
 	}
-	return r.do(7, func() error {
-		for i := 0; i < 15; i++ {
-			time.Sleep(time.Second)
-			if service.Running() && i >= 4 { // still running after a few seconds = it did not crash at start
-				return nil
-			}
-		}
-		if logs := service.Logs(l, 5); logs != "" {
-			return errors.New(logs)
-		}
-		return errors.New("the bot did not start")
-	})
+	return true, r.do(7, func() error { return waitRunning(l) })
 }
 
 func versionNote(l config.Layout, tool string) string {

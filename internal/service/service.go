@@ -255,6 +255,33 @@ func Install(l config.Layout) error {
 	return errors.New("not supported")
 }
 
+// UnitCurrent: the autostart entry is there and already says what Install would write
+// (on Linux the unit file is compared; elsewhere it is enough that the entry exists).
+func UnitCurrent(l config.Layout) bool {
+	if runtime.GOOS == "linux" {
+		old, err := os.ReadFile(unitPath)
+		return err == nil && string(old) == Unit(l)
+	}
+	return Installed()
+}
+
+// Restart restarts the running bot without touching its files.
+func Restart() error {
+	switch runtime.GOOS {
+	case "linux":
+		_, err := run("systemctl", "restart", Name)
+		return err
+	case "darwin":
+		_, err := run("launchctl", "kickstart", "-k", "gui/"+uid()+"/"+macLabel)
+		return err
+	case "windows":
+		run("schtasks", "/End", "/TN", winTask)
+		_, err := run("schtasks", "/Run", "/TN", winTask)
+		return err
+	}
+	return errors.New("not supported")
+}
+
 func Stop() {
 	switch runtime.GOOS {
 	case "linux":

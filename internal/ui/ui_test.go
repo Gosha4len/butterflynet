@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/Gosha4len/butterflynet/internal/app"
 )
 
 func press(m Model, keys ...string) Model {
@@ -92,5 +94,45 @@ func TestAccessAndPeople(t *testing.T) {
 		if strings.Contains(v, "—") {
 			t.Fatal("a long dash on screen")
 		}
+	}
+}
+
+func TestMenuOffersUpdate(t *testing.T) {
+	old := app.Version
+	defer func() { app.Version = old }()
+	app.Version = "v0.1.2"
+	m := Model{lang: "ru", scr: scMenu, w: 80, h: 30, installed: true, instVer: "v0.1.1"}
+	m.cur = m.menuCur()
+	v := m.viewMenu()
+	if m.cur != 1 || !strings.Contains(v, "(v0.1.1)") || !strings.Contains(v, "Вышла новая версия v0.1.2") {
+		t.Fatalf("cur %d\n%s", m.cur, v)
+	}
+	m.instVer = "v0.1.2"
+	if v := m.viewMenu(); strings.Contains(v, "Вышла") || !strings.Contains(v, "последняя версия") {
+		t.Fatal(v)
+	}
+	if (Model{}).menuCur() != 0 {
+		t.Fatal("fresh computer must start on Install")
+	}
+	t.Log("\n" + v)
+}
+
+func TestUpdateWithoutRestart(t *testing.T) {
+	m := Model{lang: "ru", scr: scResult, mode: "update", w: 80, h: 30, steps: app.InstallSteps(true)}
+	m.steps[6].State, m.steps[6].Note, m.steps[6].NoteEN = app.Done, "ничего не изменилось, бота не трогал", "nothing changed, the bot was left alone"
+	v := m.viewResult()
+	if !strings.Contains(v, "Всё уже свежее") || !strings.Contains(v, "бота не трогал") {
+		t.Fatal(v)
+	}
+	m.lang = "en"
+	if v := m.viewResult(); !strings.Contains(v, "left alone") {
+		t.Fatal(v)
+	}
+	m.lang, m.restarted = "ru", true
+	if v := m.viewResult(); !strings.Contains(v, "бот перезапущен") {
+		t.Fatal(v)
+	}
+	if menuItems[1].id != "update" || menuItems[2].id != "restart" {
+		t.Fatal("menu order")
 	}
 }

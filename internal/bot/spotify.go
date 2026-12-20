@@ -79,9 +79,10 @@ type spEntity struct {
 }
 
 var (
-	spID       = regexp.MustCompile(`^[A-Za-z0-9]{22}$`)
-	nextData   = regexp.MustCompile(`(?s)<script id="__NEXT_DATA__" type="application/json">(.*?)</script>`)
-	badWords   = []string{"live", "cover", "karaoke", "remix", "sped up", "slowed", "nightcore", "instrumental", "8d", "reverb", "acoustic", "концерт", "кавер"}
+	spID     = regexp.MustCompile(`^[A-Za-z0-9]{22}$`)
+	nextData = regexp.MustCompile(`(?s)<script id="__NEXT_DATA__" type="application/json">(.*?)</script>`)
+	badWords = []string{"live", "cover", "karaoke", "remix", "sped up", "slowed", "nightcore", "instrumental", "inst", "mr", "minus", "минус", "минусовка", "8d", "reverb", "acoustic", "концерт", "кавер",
+		"stage", "fancam", "performance", "직캠", "무대", "방송", "가요대축제", "뮤직뱅크", "인기가요", "음악중심"}
 	spotClient = &http.Client{
 		Timeout: 20 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -306,14 +307,17 @@ func score(t spTrack, c ytCand) (float64, bool) {
 	}
 	tol := math.Max(8, target*0.06)
 	s := diff
-	sure := diff <= tol && (target > 0 || len(t.Artists) > 0)
+	// поиск по тексту без тире («Скриптонит положение»): исполнителя отдельно не знаем,
+	// уверены, если все слова запроса есть в названии видео или имени канала
+	words := target == 0 && len(t.Artists) == 0 && allWords(t.Title, c.Title+" "+c.who())
+	sure := diff <= tol && (target > 0 || len(t.Artists) > 0 || words)
 	if c.Site == "soundcloud" {
 		s += 3 // YouTube usually has better sound; SoundCloud wins when YouTube has nothing close
 	}
 	if !sure {
 		s += 40
 	}
-	if !strings.Contains(norm(c.Title), baseTitle(t.Title)) {
+	if !words && !strings.Contains(norm(c.Title), baseTitle(t.Title)) {
 		s += 25
 		sure = false
 	}
@@ -333,7 +337,7 @@ func score(t spTrack, c ytCand) (float64, bool) {
 		sure = false // a text search without the artist in the result: show what was found
 	}
 	for _, w := range badWords {
-		if hasWord(c.Title, w) && !hasWord(t.Title, w) {
+		if hasWord(c.Title, w) && !hasWord(t.Title+" "+t.artist(), w) { // «Mr. Kitty» - не минусовка
 			s += 30
 		}
 	}
@@ -490,7 +494,7 @@ type spResult struct {
 	err  error
 }
 
-func (b *Bot) spotifyJob(ctx context.Context, chat, status int64, pr *Probe, dir string) []string {
+func (b *Bot) spotifyJob(ctx context.Context, chat, status int64, pr *Probe, dir string, kb *Keyboard) []string {
 	n := len(pr.Spotify)
 	tracks := append([]spTrack{}, pr.Spotify...)
 	results := make([]chan spResult, n)
@@ -514,7 +518,7 @@ func (b *Bot) spotifyJob(ctx context.Context, chat, status int64, pr *Probe, dir
 				var progress func(string)
 				if single { // у одиночного трека показываем ход загрузки
 					label := "🎵 " + escape(tracks[i].display())
-					progress = func(p string) { b.tg.Edit(ctx, chat, status, label+" · "+escape(p), nil) }
+					progress = func(p string) { b.tg.Edit(ctx, chat, status, label+" · "+escape(p), kb) }
 				}
 				it, d, err := b.spotifyPrepare(ctx, &tracks[i], filepath.Join(dir, fmt.Sprintf("t%03d", i)), progress)
 				results[i] <- spResult{it, d, err}
@@ -528,7 +532,7 @@ func (b *Bot) spotifyJob(ctx context.Context, chat, status int64, pr *Probe, dir
 		if !single {
 			head = fmt.Sprintf("🎵 %d/%d: ", i+1, n)
 		}
-		b.tg.Edit(ctx, chat, status, head+escape(tracks[i].display())+T(" · качаю…", " · downloading…"), nil)
+		b.tg.Edit(ctx, chat, status, head+escape(tracks[i].display())+T(" · качаю…", " · downloading…"), kb)
 		r := <-results[i]
 		if r.err == nil {
 			r.err = b.sendOne(ctx, chat, *r.item)
@@ -581,6 +585,9 @@ func (b *Bot) spotifyPrepare(ctx context.Context, t *spTrack, dir string, progre
 	if it == nil {
 		return nil, dir, &Failed{"not downloaded"}
 	}
+	if t.Source == "text" { // написанное человеком - только запрос, подписываем найденным
+		*t = metaFromCand(c, *t)
+	}
 	cover := filepath.Join(dir, "spotify-cover.jpg")
 	if !fetchCover(ctx, t.Cover, cover) {
 		cover = ""
@@ -608,4 +615,47 @@ func (b *Bot) spotifyPrepare(ctx context.Context, t *spTrack, dir string, progre
 		return nil, dir, &Failed{"too large"}
 	}
 	return it, dir, nil
+}
+
+// junkTag - приписки в названиях видео, которые не часть названия трека.
+var junkTag = regexp.MustCompile(`(?i)\s*[\(\[](?:[^\)\]]*?(?:official|video|audio|lyrics?|lyric video|visuali[sz]er|music video|mv|hd|hq|4k|клип|премьера|текст|караоке|оф\.? ?видео)[^\)\]]*)[\)\]]`)
+
+// metaFromCand: исполнитель и название из найденного видео «Исполнитель - Название (Official Video)».
+// Если так разобрать нельзя, название - заголовок видео без приписок, исполнитель - из запроса.
+func metaFromCand(c ytCand, q spTrack) spTrack {
+	title := strings.TrimSpace(junkTag.ReplaceAllString(c.Title, ""))
+	title = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(title, "|"), "/"))
+	out := q
+	for _, sep := range []string{" - ", " \u2013 ", " \u2014 ", " | "} {
+		if a, b, ok := strings.Cut(title, sep); ok && strings.TrimSpace(a) != "" && strings.TrimSpace(b) != "" {
+			if i := strings.Index(b, " | "); i > 0 { // «Название | Альбом 2020»
+				b = b[:i]
+			}
+			out.Artists, out.Title = []string{strings.TrimSpace(a)}, strings.TrimSpace(b)
+			return out
+		}
+	}
+	if title != "" {
+		out.Title = title
+	}
+	return out
+}
+
+// allWords: каждое слово запроса (от двух букв) есть в тексте.
+func allWords(query, text string) bool {
+	have := map[string]bool{}
+	for _, w := range strings.Fields(norm(text)) {
+		have[w] = true
+	}
+	n := 0
+	for _, w := range strings.Fields(norm(query)) {
+		if len([]rune(w)) < 2 {
+			continue
+		}
+		if !have[w] {
+			return false
+		}
+		n++
+	}
+	return n > 0
 }

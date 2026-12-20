@@ -248,3 +248,41 @@ func TestAttempts(t *testing.T) {
 		t.Errorf("без aria2: %s", got)
 	}
 }
+
+func TestProgressNeverGoesBack(t *testing.T) {
+	pt := &progTrack{}
+	pt.text("930|1000|NA|NA")
+	if got := pt.text("930|NA|1050|NA"); !strings.HasPrefix(got, "93%") { // оценка размера выросла
+		t.Fatalf("went back: %q", got)
+	}
+	if got := pt.text("50|500|NA|NA"); !strings.HasPrefix(got, "часть 2 · 10%") { // начался звук
+		t.Fatalf("second file: %q", got)
+	}
+}
+
+func TestStopJob(t *testing.T) {
+	b := &Bot{jobs: map[string]context.CancelFunc{}}
+	ctx, stop := context.WithCancel(context.Background())
+	b.jobs[jobKey(1, 2)] = stop
+	if !b.stopJob(1, 2) || ctx.Err() == nil {
+		t.Fatal("must stop")
+	}
+	if b.stopJob(1, 3) {
+		t.Fatal("no such job")
+	}
+}
+
+func TestSearchKeyboard(t *testing.T) {
+	pr := &Probe{OneCol: true, Choices: []Choice{{Label: "▶️ a"}, {Label: "▶️ b"}, {Label: "▶️ c"}}}
+	kb := keyboard("id", pr)
+	if len(kb.Rows) != 4 || len(kb.Rows[0]) != 1 || len(kb.Rows[2]) != 1 { // 3 варианта + «Отмена»
+		t.Fatalf("%+v", kb.Rows)
+	}
+	pr = &Probe{Cols: 1, Choices: []Choice{{Label: "🎵 song"}, {Label: "▶️ a"}, {Label: "▶️ b"}}}
+	if kb := keyboard("id", pr); len(kb.Rows) != 4 {
+		t.Fatalf("%+v", kb.Rows)
+	}
+	if clock(194.07) != " · 3:14" || clock(0) != "" || clock(3725) != " · 1:02:05" {
+		t.Fatal(clock(194.07))
+	}
+}

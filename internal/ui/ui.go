@@ -15,6 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/Gosha4len/butterflynet/internal/app"
+	"github.com/Gosha4len/butterflynet/internal/bot"
 	"github.com/Gosha4len/butterflynet/internal/config"
 	"github.com/Gosha4len/butterflynet/internal/service"
 	"github.com/Gosha4len/butterflynet/internal/setup"
@@ -54,6 +55,7 @@ type item struct {
 var menuItems = []item{
 	{"install", "Установить", "Install", "создать бота и поставить всё нужное", "make the bot and install everything"},
 	{"update", "Обновить", "Update", "свежие yt-dlp, deno, ffmpeg и эта программа, настройки остаются", "fresh yt-dlp, deno, ffmpeg and this program, settings stay"},
+	{"restart", "Перезапустить бота", "Restart the bot", "если бот завис или не отвечает, ничего не меняя", "if the bot hangs or does not answer, changing nothing"},
 	{"token", "Сменить токен", "Change the token", "если токен попал не туда или бот новый", "if the token leaked or the bot is new"},
 	{"doctor", "Диагностика", "Diagnostics", "посмотреть, что не так, ничего не меняя", "see what is wrong, changing nothing"},
 	{"remove", "Удалить", "Remove", "убрать butterflyNET с этого компьютера", "take butterflyNET off this computer"},
@@ -70,6 +72,8 @@ type Model struct {
 	mode   string
 
 	installed bool
+	instVer   string // version of the installed program, "" if unknown
+	restarted bool   // the last update (re)started the bot
 	checkErr  string
 
 	input    []rune
@@ -103,6 +107,7 @@ type ownerMsg struct {
 }
 type eventMsg app.Event
 type doneMsg struct{ err error }
+type restartedMsg bool
 type doctorMsg struct {
 	checks []app.Check
 	logs   string
@@ -112,10 +117,29 @@ func New(o Options) Model {
 	l, _ := config.Detect()
 	m := Model{opt: o, lang: o.Lang, layout: l, scr: scIntro, w: 80, h: 24}
 	m.installed = app.Installed(l)
+	if m.installed {
+		m.instVer = app.InstalledVersion(l)
+	}
 	if o.NoAnim {
 		m.scr = m.afterIntro()
+		if m.scr == scMenu {
+			m.cur = m.menuCur()
+		}
 	}
 	return m
+}
+
+// menuCur: where the menu cursor starts. butterflyNET already here → on Update.
+func (m Model) menuCur() int {
+	if m.installed {
+		return 1
+	}
+	return 0
+}
+
+// newVersion: this installer is newer than the installed program (the command always fetches the latest).
+func (m Model) newVersion() bool {
+	return m.instVer != "" && bot.Newer(app.Version, m.instVer)
 }
 
 func (m Model) afterIntro() screen {
@@ -154,6 +178,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.frame++
 		if m.scr == scIntro && m.frame >= introFrames {
 			m.scr = m.afterIntro()
+			if m.scr == scMenu {
+				m.cur = m.menuCur()
+			}
 		}
 		return m, m.tick()
 	case checkedMsg:
@@ -191,10 +218,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.steps[msg.Index] = msg.Step
 		}
 		return m, listen(m.events)
+	case restartedMsg:
+		m.restarted = bool(msg)
+		return m, listen(m.events)
 	case doneMsg:
 		m.err = msg.err
 		m.scr = scResult
 		m.installed = app.Installed(m.layout)
+		m.instVer = ""
+		if m.installed {
+			m.instVer = app.InstalledVersion(m.layout)
+		}
 		return m, nil
 	case doctorMsg:
 		m.doc, m.docLogs = msg.checks, msg.logs
@@ -229,20 +263,20 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch m.scr {
 	case scIntro:
 		m.scr = m.afterIntro()
+		if m.scr == scMenu {
+			m.cur = m.menuCur()
+		}
 	case scLang:
 		switch key {
 		case "up", "down", "k", "j", "tab":
 			m.cur = 1 - m.cur
 		case "1":
-			m.lang, m.scr, m.cur = "ru", scMenu, 0
+			m.lang, m.scr, m.cur = "ru", scMenu, m.menuCur()
 		case "2":
-			m.lang, m.scr, m.cur = "en", scMenu, 0
+			m.lang, m.scr, m.cur = "en", scMenu, m.menuCur()
 		case "enter":
 			m.lang = []string{"ru", "en"}[m.cur]
-			m.scr, m.cur = scMenu, 0
-			if m.installed {
-				m.cur = 1
-			}
+			m.scr, m.cur = scMenu, m.menuCur()
 		case "q", "esc":
 			m.quit = true
 			return m, tea.Quit
@@ -405,7 +439,7 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.quit = true
 			return m, tea.Quit
 		case "enter", "m":
-			m.scr, m.cur, m.err = scMenu, 0, nil
+			m.scr, m.cur, m.err = scMenu, m.menuCur(), nil
 		}
 	}
 	return m, nil
@@ -437,7 +471,7 @@ func (m Model) choose(id string) (tea.Model, tea.Cmd) {
 		if id == "install" && app.Installed(m.layout) {
 			service.Stop() // the running bot would take the /start meant for the installer
 		}
-		if (id == "update" || id == "token") && !app.Installed(m.layout) {
+		if (id == "update" || id == "token" || id == "restart") && !app.Installed(m.layout) {
 			return checkedMsg{fmt.Errorf("%s", m.s("butterflyNET здесь ещё не установлен, выбери «Установить».", "butterflyNET is not installed here yet, choose Install."))}
 		}
 		return checkedMsg{app.CheckNet(context.Background())}
@@ -446,7 +480,7 @@ func (m Model) choose(id string) (tea.Model, tea.Cmd) {
 
 func (m Model) afterChecks() (tea.Model, tea.Cmd) {
 	switch m.mode {
-	case "update":
+	case "update", "restart":
 		return m.startRun()
 	default: // install, token
 		m.scr, m.input, m.inputErr = scToken, nil, ""
@@ -466,7 +500,7 @@ func (m Model) waitOwner() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) startRun() (tea.Model, tea.Cmd) {
-	m.scr = scRunning
+	m.scr, m.restarted = scRunning, false
 	m.events = make(chan tea.Msg, 64)
 	ch, l := m.events, m.layout
 	emit := func(e app.Event) { ch <- eventMsg(e) }
@@ -475,10 +509,20 @@ func (m Model) startRun() (tea.Model, tea.Cmd) {
 	case "install":
 		m.steps = app.InstallSteps(false)
 		plan := &app.Plan{Lang: m.lang, Token: m.token, Bot: m.bot, Owner: m.owner, Access: m.access, People: m.people}
-		work = func() error { return app.Install(context.Background(), l, plan, emit) }
+		work = func() error {
+			_, err := app.Install(context.Background(), l, plan, emit)
+			return err
+		}
 	case "update":
 		m.steps = app.InstallSteps(true)
-		work = func() error { return app.Install(context.Background(), l, nil, emit) }
+		work = func() error {
+			restarted, err := app.Install(context.Background(), l, nil, emit)
+			ch <- restartedMsg(restarted)
+			return err
+		}
+	case "restart":
+		m.steps = app.RestartSteps()
+		work = func() error { return app.Restart(l, emit) }
 	case "token":
 		m.steps = []app.Step{{ID: "token", RU: "Новый токен и перезапуск бота", EN: "New token and bot restart"}}
 		token := m.token
@@ -1057,7 +1101,20 @@ func (m Model) viewMenu() string {
 	var b strings.Builder
 	b.WriteString(m.header() + "\n\n")
 	if m.installed {
-		b.WriteString(m.s("butterflyNET уже стоит на этом компьютере.", "butterflyNET is already on this computer.") + "\n\n")
+		b.WriteString(m.s("butterflyNET уже стоит на этом компьютере", "butterflyNET is already on this computer"))
+		if m.instVer != "" {
+			b.WriteString(" (" + m.instVer + ")")
+		}
+		b.WriteString(".\n")
+		switch {
+		case m.newVersion():
+			b.WriteString(stOK.Render(fmt.Sprintf(m.s("Вышла новая версия %s: жми Enter, чтобы обновить.\nТокен, люди и настройки останутся.",
+				"Version %s is out: press Enter to update.\nThe token, people and settings stay."), app.Version)) + "\n")
+		case m.instVer != "" && m.instVer == app.Version:
+			b.WriteString(stDim.Render(m.s("Это последняя версия. «Обновить» освежит yt-dlp, deno и ffmpeg.",
+				"This is the latest version. Update refreshes yt-dlp, deno and ffmpeg.")) + "\n")
+		}
+		b.WriteString("\n")
 	} else {
 		b.WriteString(m.s("Свой Telegram-бот, который качает по ссылке:\nYouTube, Instagram, TikTok, VK Видео, Twitch, X,\nPinterest, SoundCloud, Spotify, Яндекс Музыка\nи ещё больше тысячи сайтов через yt-dlp.\nРаботает на этом компьютере, а кто им пользуется, решаешь ты.",
 			"Your own Telegram bot that downloads by link:\nYouTube, Instagram, TikTok, VK Video, Twitch, X,\nPinterest, SoundCloud, Spotify, Yandex Music\nand over a thousand more sites through yt-dlp.\nIt runs on this computer, and you decide who may use it.") + "\n\n")
@@ -1293,9 +1350,12 @@ func (m Model) viewRunning() string {
 
 func (m Model) stepLine(s app.Step) string {
 	name := m.s(s.RU, s.EN)
-	note := ""
-	if s.Note != "" {
-		note = "  " + stDim.Render(firstLine(s.Note, 60))
+	note, text := "", s.Note
+	if s.NoteEN != "" {
+		text = m.s(s.Note, s.NoteEN)
+	}
+	if text != "" {
+		note = "  " + stDim.Render(firstLine(text, 60))
 	}
 	switch s.State {
 	case app.Running:
@@ -1346,7 +1406,13 @@ func (m Model) viewResult() string {
 			b.WriteString(m.s("yt-dlp бот обновляет сам. Для обновления всего остального или удаления\nзапусти эту же команду ещё раз.",
 				"The bot updates yt-dlp by itself. To update everything else or remove it,\nrun the same command again.") + "\n\n")
 		case "update":
-			b.WriteString(stOK.Render(m.s("Обновлено, бот перезапущен.", "Updated, the bot restarted.")) + "\n\n")
+			if m.restarted {
+				b.WriteString(stOK.Render(m.s("Обновлено, бот перезапущен.", "Updated, the bot restarted.")) + "\n\n")
+			} else {
+				b.WriteString(stOK.Render(m.s("Всё уже свежее, бот работает как работал.", "Everything is already fresh, the bot keeps running.")) + "\n\n")
+			}
+		case "restart":
+			b.WriteString(stOK.Render(m.s("Бот перезапущен.", "The bot restarted.")) + "\n\n")
 		case "token":
 			b.WriteString(stOK.Render(m.s("Токен заменён, бот перезапущен.", "The token is replaced, the bot restarted.")) + "\n\n")
 		case "remove":

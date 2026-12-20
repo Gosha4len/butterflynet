@@ -149,8 +149,8 @@ func getText(ctx context.Context, u string) (string, error) {
 	return string(data), err
 }
 
-// latestTag asks GitHub which tag "latest" is, from the redirect of /releases/latest (no API limits).
-func latestTag(ctx context.Context, repo string) (string, error) {
+// LatestTag asks GitHub which tag "latest" is, from the redirect of /releases/latest (no API limits).
+func LatestTag(ctx context.Context, repo string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", "https://github.com/"+repo+"/releases/latest", nil)
 	if err != nil {
 		return "", err
@@ -333,7 +333,7 @@ func installYtDlp(ctx context.Context, l config.Layout, st *State, force bool, p
 	if err != nil {
 		return err
 	}
-	tag, err := latestTag(ctx, "yt-dlp/yt-dlp")
+	tag, err := LatestTag(ctx, "yt-dlp/yt-dlp")
 	if err != nil {
 		return err
 	}
@@ -393,7 +393,7 @@ func installDeno(ctx context.Context, l config.Layout, st *State, force bool, pr
 	if err != nil {
 		return err
 	}
-	tag, err := latestTag(ctx, "denoland/deno")
+	tag, err := LatestTag(ctx, "denoland/deno")
 	if err != nil {
 		return err
 	}

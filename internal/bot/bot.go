@@ -62,6 +62,12 @@ type Bot struct {
 	smu      sync.Mutex
 	settings *config.Settings
 	wait     map[int64]string // the owner is expected to send: name | desc | photo
+
+	jmu  sync.Mutex
+	jobs map[string]context.CancelFunc // идущие скачивания по сообщению с ходом: кнопка «Отмена»
+
+	rmu sync.Mutex
+	rel releaseState // the latest butterflyNET release and what the owner has seen
 }
 
 // FindFFmpeg: the one the installer chose, then the downloaded one, then the system one.
@@ -97,6 +103,7 @@ func (b *Bot) autoUpdate(ctx context.Context) {
 				log.Printf("tools updated: yt-dlp %s, deno %s", tools.Load(b.layout).YtDlp, tools.Load(b.layout).Deno)
 			}
 		}
+		b.checkRelease(ctx)
 		sleepCtx(ctx, time.Hour)
 	}
 }
@@ -142,8 +149,9 @@ func Run(ctx context.Context, l config.Layout) error {
 		return err
 	}
 	b := &Bot{cfg: cfg, tg: NewTG(api, token), layout: l, sem: make(chan struct{}, cfg.MaxJobs),
-		pending: map[string]pending{}, settings: s, wait: map[int64]string{}}
+		pending: map[string]pending{}, settings: s, wait: map[int64]string{}, jobs: map[string]context.CancelFunc{}}
 	b.setCommands(ctx)
+	b.loadRelease()
 	go b.autoUpdate(ctx)
 	log.Printf("butterflyNET started: access %s, %d in the list, limit %d MB, yt-dlp %s", s.Access, len(s.People), cfg.Limit>>20, cfg.YtDlp)
 	b.run(ctx)
@@ -251,12 +259,16 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 			b.tg.Send(ctx, m.Chat.ID, T("Кинь ссылку или название трека 🙂", "Send a link or a track name 🙂"), m.MessageID, nil)
 			return
 		}
-		status, err := b.tg.Send(ctx, m.Chat.ID, T("🔍 Ищу трек…", "🔍 Looking for the track…"), m.MessageID, nil)
+		status, err := b.tg.Send(ctx, m.Chat.ID, T("🔍 Ищу…", "🔍 Searching…"), m.MessageID, nil)
 		if err != nil {
 			return
 		}
-		pr, _ := musicProbe("", "", []spTrack{t})
-		b.runJob(ctx, m.Chat.ID, status, pr, pr.Choices[0])
+		pr := b.textProbe(ctx, text, t)
+		if pr == nil {
+			b.tg.Edit(ctx, m.Chat.ID, status, T("❌ Ничего не нашёл: ", "❌ Nothing found: ")+escape(text), nil)
+			return
+		}
+		b.ask(ctx, m.Chat.ID, status, pr)
 		return
 	}
 	status, err := b.tg.Send(ctx, m.Chat.ID, T("🔍 Смотрю ссылку…", "🔍 Looking at the link…"), m.MessageID, nil)
@@ -276,10 +288,24 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 		b.fail(ctx, m.Chat.ID, status, "probe", err)
 		return
 	}
+	b.offer(ctx, m.Chat.ID, status, pr)
+}
+
+// offer: один вариант - сразу качаем (для фото и видео сначала спросим, как отправить), иначе кнопки.
+func (b *Bot) offer(ctx context.Context, chat, status int64, pr *Probe) {
 	if len(pr.Choices) == 1 && !pr.Confirm {
-		b.runJob(ctx, m.Chat.ID, status, pr, pr.Choices[0])
+		if needsHow(pr.Choices[0]) {
+			b.ask(ctx, chat, status, howProbe(pr, pr.Choices[0]))
+			return
+		}
+		b.runJob(ctx, chat, status, pr, pr.Choices[0])
 		return
 	}
+	b.ask(ctx, chat, status, pr)
+}
+
+// ask кладёт разбор в ожидание и показывает кнопки выбора.
+func (b *Bot) ask(ctx context.Context, chat, msg int64, pr *Probe) {
 	pid := randHex(4)
 	b.mu.Lock()
 	b.pending[pid] = pending{time.Now(), pr}
@@ -289,10 +315,13 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 		title = escape(truncRunes(pr.Title, 200))
 	}
 	ask := T("Выбери качество:", "Pick the quality:")
-	if pr.Confirm {
+	switch {
+	case pr.Ask != "":
+		ask = pr.Ask
+	case pr.Confirm:
 		ask = T("Качаем?", "Download?")
 	}
-	b.tg.Edit(ctx, m.Chat.ID, status, "<b>"+title+"</b>\n"+ask, keyboard(pid, pr))
+	b.tg.Edit(ctx, chat, msg, "<b>"+title+"</b>\n"+ask, keyboard(pid, pr))
 }
 
 func escape(s string) string { return html.EscapeString(s) }
@@ -307,9 +336,19 @@ func truncRunes(s string, n int) string {
 func keyboard(pid string, pr *Probe) *Keyboard {
 	kb := &Keyboard{}
 	var row []Button
+	cols := 2
+	if pr.OneCol {
+		cols = 1
+	}
 	for i, c := range pr.Choices {
 		row = append(row, Button{Text: c.Label, Data: fmt.Sprintf("dl:%s:%d", pid, i)})
-		if len(row) == 2 {
+		if pr.Cols > 0 && i == 0 { // «Все» - своей строкой, номера - по Cols в ряд
+			cols = pr.Cols
+			kb.Rows = append(kb.Rows, row)
+			row = nil
+			continue
+		}
+		if len(row) == cols {
 			kb.Rows = append(kb.Rows, row)
 			row = nil
 		}
@@ -365,7 +404,29 @@ func (b *Bot) handleCallback(ctx context.Context, cq *CallbackQuery) {
 			return
 		}
 		b.tg.Answer(ctx, cq.ID, "", false)
+		if c := pr.Choices[idx]; c.Mode == "pick" { // выбрал видео из поиска: дальше как со ссылкой
+			b.tg.Edit(ctx, chat, msg, T("🔍 Смотрю…", "🔍 Looking…"), nil)
+			np, err := b.probe(ctx, c.Fmt)
+			if err != nil {
+				b.fail(ctx, chat, msg, "probe", err)
+				return
+			}
+			b.offer(ctx, chat, msg, np)
+			return
+		}
+		if c := pr.Choices[idx]; needsHow(c) { // выбрал, что качать: теперь как отправить
+			b.ask(ctx, chat, msg, howProbe(pr, c))
+			return
+		}
 		b.runJob(ctx, chat, msg, pr, pr.Choices[idx])
+	case "stop":
+		if b.stopJob(chat, msg) {
+			b.tg.Answer(ctx, cq.ID, T("Останавливаю", "Stopping"), false)
+		} else {
+			b.tg.Answer(ctx, cq.ID, T("Уже не качается", "Not downloading any more"), false)
+		}
+	case "rel":
+		b.releaseButton(ctx, cq, parts[1])
 	case "set":
 		if b.isOwner(cq.From.ID) {
 			b.settingsButton(ctx, cq, parts[1:])
@@ -387,20 +448,41 @@ func (b *Bot) fail(ctx context.Context, chat, status int64, what string, err err
 	b.tg.Edit(ctx, chat, status, T("❌ Что-то сломалось (", "❌ Something broke (")+what+").", nil)
 }
 
-func (b *Bot) runJob(ctx context.Context, chat, status int64, pr *Probe, ch Choice) {
+func (b *Bot) runJob(parent context.Context, chat, status int64, pr *Probe, ch Choice) {
+	ctx, stop := context.WithCancel(parent)
+	key := jobKey(chat, status)
+	b.jmu.Lock()
+	b.jobs[key] = stop
+	b.jmu.Unlock()
+	defer func() {
+		b.jmu.Lock()
+		delete(b.jobs, key)
+		b.jmu.Unlock()
+		stop()
+	}()
+	stopKB := &Keyboard{Rows: [][]Button{{btn(T("✖️ Отмена", "✖️ Cancel"), "stop:job")}}}
+	// cancelled: человек нажал «Отмена» (а не бот выключается)
+	cancelled := func() bool {
+		if ctx.Err() != nil && parent.Err() == nil {
+			b.tg.Edit(parent, chat, status, T("✖️ Отменил: ", "✖️ Cancelled: ")+escape(ch.Label), nil)
+			return true
+		}
+		return false
+	}
 	label := escape(ch.Label)
 	select {
 	case b.sem <- struct{}{}:
 	default:
-		b.tg.Edit(ctx, chat, status, T("⏳ В очереди: ", "⏳ Waiting: ")+label, nil)
+		b.tg.Edit(ctx, chat, status, T("⏳ В очереди: ", "⏳ Waiting: ")+label, stopKB)
 		select {
 		case b.sem <- struct{}{}:
 		case <-ctx.Done():
+			cancelled()
 			return
 		}
 	}
 	defer func() { <-b.sem }()
-	b.tg.Edit(ctx, chat, status, T("⏬ Качаю: ", "⏬ Downloading: ")+label, nil)
+	b.tg.Edit(ctx, chat, status, T("⏬ Качаю: ", "⏬ Downloading: ")+label, stopKB)
 
 	dir := filepath.Join(b.cfg.Work, randHex(8))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -410,10 +492,14 @@ func (b *Bot) runJob(ctx context.Context, chat, status int64, pr *Probe, ch Choi
 	defer os.RemoveAll(dir)
 
 	if ch.Mode == "spotify" {
-		misses := b.spotifyJob(ctx, chat, status, pr, dir)
+		misses := b.spotifyJob(ctx, chat, status, pr, dir, stopKB)
+		if cancelled() {
+			return
+		}
 		switch {
 		case len(misses) == 0:
 			b.tg.Delete(ctx, chat, status)
+			b.noticeRelease(ctx, chat)
 		case len(misses) == len(pr.Spotify) && len(misses) == 1:
 			var kb *Keyboard
 			t := pr.Spotify[0]
@@ -444,7 +530,7 @@ func (b *Bot) runJob(ctx context.Context, chat, status int64, pr *Probe, ch Choi
 				pmu.Unlock()
 				if p != "" && p != shown {
 					shown = p
-					b.tg.Edit(tickCtx, chat, status, "⏬ "+label+" · "+escape(p), nil)
+					b.tg.Edit(tickCtx, chat, status, "⏬ "+label+" · "+escape(p), stopKB)
 				}
 			}
 		}
@@ -455,9 +541,19 @@ func (b *Bot) runJob(ctx context.Context, chat, status int64, pr *Probe, ch Choi
 		pmu.Unlock()
 	})
 	stopTick()
+	if cancelled() {
+		return
+	}
 	if err != nil {
 		b.fail(ctx, chat, status, "download", err)
 		return
+	}
+	if ch.AsFile { // оригинал: документом, Telegram не пережимает
+		for i := range items {
+			if items[i].Kind == "photo" || items[i].Kind == "video" {
+				items[i].Kind = "file"
+			}
+		}
 	}
 	b.tg.Edit(ctx, chat, status, T("📤 Отправляю…", "📤 Sending…"), nil)
 	skipped, err := b.sendItems(ctx, chat, items)
@@ -467,7 +563,21 @@ func (b *Bot) runJob(ctx context.Context, chat, status int64, pr *Probe, ch Choi
 	}
 	if len(skipped) > 0 {
 		b.tg.Edit(ctx, chat, status, "⚠️ "+escape(strings.Join(skipped, "\n")), nil)
-		return
+	} else {
+		b.tg.Delete(ctx, chat, status)
 	}
-	b.tg.Delete(ctx, chat, status)
+	b.noticeRelease(ctx, chat)
+}
+
+func jobKey(chat, msg int64) string { return fmt.Sprintf("%d:%d", chat, msg) }
+
+// stopJob: «Отмена» на сообщении с ходом скачивания.
+func (b *Bot) stopJob(chat, msg int64) bool {
+	b.jmu.Lock()
+	defer b.jmu.Unlock()
+	if stop, ok := b.jobs[jobKey(chat, msg)]; ok {
+		stop()
+		return true
+	}
+	return false
 }

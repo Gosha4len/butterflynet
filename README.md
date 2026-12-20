@@ -57,7 +57,12 @@ irm https://github.com/Gosha4len/butterflynet/releases/latest/download/install.p
 - Одна программа на Go, без Python и сторонних библиотек в самом боте.
 - Качает [yt-dlp](https://github.com/yt-dlp/yt-dlp). Бот раз в день проверяет его обновления и ставит сам, потому что сайты часто меняются.
 - Музыка: ссылки Spotify, Apple Music, Deezer, Шазама и Яндекс Музыки, треки, альбомы и плейлисты. Бот берёт название, исполнителя, длительность и обложку из открытых данных площадки, ищет трек одновременно на YouTube и SoundCloud и присылает MP3 320 с тегами и обложкой. Аккаунты не нужны.
-- Можно просто написать название: `Скриптонит - Положение`. Или поделиться треком из приложения Шазам.
+- Можно просто написать слова: `Скриптонит положение`. Бот покажет варианты: песню из каталогов Deezer и Apple Music (с правильным названием, длительностью и обложкой) и первые видео с YouTube, если это мем или ролик. Или поделись треком из приложения Шазам.
+- Instagram: видео, фото и карусели. Из карусели можно взять всё или одну часть по номеру. Закрытые аккаунты бот не качает: он не входит в аккаунты.
+- Фото и видео бот присылает так, как выберешь: обычно, со сжатием Telegram, или файлом, в оригинале.
+- Версии с логотипом поверх кадра (например, TikTok) бот не берёт.
+- Пока файл качается, его можно отменить кнопкой.
+- Когда выходит новая версия butterflyNET, бот один раз пишет хозяину, как обновиться. Кнопка «Понятно» убирает напоминание до следующей версии. Обновление трогает только то, что изменилось, а настройки остаются.
 - Если трек не нашёлся нигде, бот так и скажет и даст кнопку, чтобы открыть его на исходной площадке.
 - Ссылку, скопированную из поиска Яндекса или Google, бот разворачивает сам: если внутри YouTube или другой сайт, качает оттуда.
 - Яндекс Музыка открывается только в России и некоторых странах СНГ. Из других стран бот честно скажет, что она недоступна.
@@ -114,6 +119,8 @@ irm https://github.com/Gosha4len/butterflynet/releases/latest/download/install.p
 The installer walks you through making the bot in @BotFather, finds your Telegram ID when you tap Start in your new bot, downloads yt-dlp, deno and ffmpeg from their official release pages with checksum checks, and starts the bot with the computer. Run the same command again to update, change the token, see diagnostics or remove it.
 
 The owner changes the bot name, description, avatar, language, who may use it and video quality from Telegram with `/settings`.
+
+Plain words without a link (`Love options bestie`) give a list: the song from the Deezer and Apple Music catalogs, and the first YouTube videos in case it is a meme or a clip. Instagram photos and carousels work too (all parts or one by number). Photos and videos come compressed or as original files, as you choose. Watermarked copies are never picked. A download can be cancelled with a button. When a new butterflyNET is out, the owner gets one message on how to update; an update touches only what changed.
 
 License: MIT.
 

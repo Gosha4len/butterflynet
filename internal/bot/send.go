@@ -49,6 +49,26 @@ func (b *Bot) sendItems(ctx context.Context, chat int64, items []Item) ([]string
 	} else {
 		rest = append(visual, rest...)
 	}
+	var docs, other []Item
+	for _, it := range rest {
+		if it.Kind == "file" {
+			docs = append(docs, it)
+		} else {
+			other = append(other, it)
+		}
+	}
+	if len(docs) > 1 { // файлы-оригиналы тоже альбомом, по 10
+		for i := 0; i < len(docs); i += 10 {
+			if err := b.sendGroup(ctx, chat, docs[i:min(i+10, len(docs))]); err != nil {
+				if isTooLarge(err) {
+					skipped = append(skipped, T("Альбом не влез в лимит Telegram.", "The album does not fit the Telegram limit."))
+					continue
+				}
+				return skipped, err
+			}
+		}
+		rest = other
+	}
 	for _, it := range rest {
 		if err := b.sendOne(ctx, chat, it); err != nil {
 			if isTooLarge(err) {
@@ -118,6 +138,9 @@ func (b *Bot) sendGroup(ctx context.Context, chat int64, items []Item) error {
 	for i, it := range items {
 		name := fmt.Sprintf("f%d", i)
 		m := map[string]any{"type": "photo", "media": "attach://" + name}
+		if it.Kind == "file" {
+			m["type"] = "document"
+		}
 		if it.Kind == "video" {
 			m["type"] = "video"
 			m["supports_streaming"] = true
