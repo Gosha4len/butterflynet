@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -114,4 +115,19 @@ func TestLiveMusicAPIs(t *testing.T) {
 	t.Logf("shazam via Apple: %s", tr[0].display())
 	_, _, err = yandexTracks(ctx, "https://music.yandex.ru/album/5568718/track/33311009", 50)
 	t.Logf("yandex from here: %v", err)
+}
+
+func TestNoWatermark(t *testing.T) {
+	fs := []ytFormat{
+		{FormatID: "download", Width: 1080, Height: 1920, VCodec: "h264", TBR: 9000, Note: "watermarked"},
+		{FormatID: "play", Width: 720, Height: 1280, VCodec: "h264", TBR: 2000},
+	}
+	for _, c := range videoChoices(fs, 1080) {
+		if strings.Contains(c.Fmt, "download") {
+			t.Fatalf("watermarked format chosen: %+v", c)
+		}
+	}
+	if got := noMark("bv*+ba"); got != "bv*[format_note!*=?watermark]+ba" {
+		t.Fatalf("noMark: %s", got)
+	}
 }

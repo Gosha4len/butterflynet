@@ -27,7 +27,7 @@ func (f *Failed) Error() string { return f.Msg }
 
 type Choice struct {
 	Label string // текст кнопки
-	Mode  string // video | mp3 | orig | best
+	Mode  string // video | mp3 | orig | best | spotify | insta
 	Fmt   string // строка формата yt-dlp (для video)
 }
 
@@ -36,6 +36,7 @@ type Probe struct {
 	Title   string
 	Choices []Choice
 	Spotify []spTrack // треки Spotify (Mode spotify)
+	Insta   []igMedia // части поста Instagram (Mode insta)
 	Confirm bool      // спросить кнопкой, даже если вариант один (альбом/плейлист)
 }
 
@@ -59,6 +60,13 @@ type ytFormat struct {
 	VCodec   string  `json:"vcodec"`
 	ACodec   string  `json:"acodec"`
 	TBR      float64 `json:"tbr"`
+	Note     string  `json:"format_note"`
+}
+
+// watermarked: TikTok и похожие сайты иногда отдают ещё и версию с логотипом поверх кадра,
+// yt-dlp помечает её в format_note. Такие форматы не берём никогда.
+func watermarked(f ytFormat) bool {
+	return strings.Contains(strings.ToLower(f.Note), "watermark")
 }
 
 type ytInfo struct {
@@ -139,7 +147,7 @@ func better(a, b ytFormat) bool {
 func videoChoices(formats []ytFormat, maxP int) []Choice {
 	var video []ytFormat
 	for _, f := range formats {
-		if f.VCodec != "none" && pOf(f) > 0 && f.FormatID != "" {
+		if f.VCodec != "none" && pOf(f) > 0 && f.FormatID != "" && !watermarked(f) {
 			video = append(video, f)
 		}
 	}
@@ -282,6 +290,14 @@ func (b *Bot) probe(ctx context.Context, link string) (*Probe, error) {
 	if s := musicService(link); s != "" {
 		return b.probeMusic(ctx, link, s)
 	}
+	var insta []igMedia
+	var owner string
+	if code := instaShortcode(link); code != "" {
+		var err error
+		if insta, owner, err = instaPost(ctx, code); err == nil && hasPhoto(insta) {
+			return instaProbe(link, insta, owner, b.cfg.MaxItems), nil
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	var lastErr string
@@ -307,6 +323,9 @@ func (b *Bot) probe(ctx context.Context, link string) (*Probe, error) {
 			return nil, fmt.Errorf("yt-dlp answer: %w", err)
 		}
 		return makeProbe(link, &info, b.cfg.MaxP), nil
+	}
+	if len(insta) > 0 { // yt-dlp упёрся (Инста часто просит войти), видео есть на странице поста
+		return instaProbe(link, insta, owner, b.cfg.MaxItems), nil
 	}
 	return nil, &Failed{reason(lastErr)}
 }
@@ -359,8 +378,19 @@ func modeArgs(ch Choice) []string {
 		return append([]string{"-f", "bestaudio[ext=m4a]/bestaudio/best", "-x", "--audio-format", "best",
 			"--embed-metadata"}, thumb...)
 	default: // best: карусель, картинка
-		return []string{"-f", "bv*[vcodec^=avc1]+ba/bv*+ba/b", "--merge-output-format", "mp4"}
+		return []string{"-f", noMark("bv*[vcodec^=avc1]+ba") + "/" + noMark("bv*+ba") + "/" + noMark("b") + "/b",
+			"--merge-output-format", "mp4"}
 	}
+}
+
+// noMark добавляет к выбору yt-dlp «без вотермарка»; последний запасной вариант в modeArgs - без фильтра,
+// на случай, если фильтр выкинет всё. «?» пропускает форматы, где format_note нет совсем.
+func noMark(sel string) string {
+	const f = "[format_note!*=?watermark]"
+	if i := strings.Index(sel, "+"); i > 0 {
+		return sel[:i] + f + sel[i:]
+	}
+	return sel + f
 }
 
 const infoFile = ".info.jsonl"
@@ -368,6 +398,9 @@ const infoFile = ".info.jsonl"
 func (b *Bot) download(ctx context.Context, pr *Probe, ch Choice, dir string, progress func(string)) ([]Item, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
+	if ch.Mode == "insta" {
+		return instaDownload(ctx, pr, dir, progress)
+	}
 	args := append(b.commonArgs(), modeArgs(ch)...)
 	args = append(args,
 		"-o", filepath.Join(dir, "%(title).70B [%(id)s].%(ext)s"),
