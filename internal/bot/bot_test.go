@@ -286,3 +286,37 @@ func TestSearchKeyboard(t *testing.T) {
 		t.Fatal(clock(194.07))
 	}
 }
+
+func TestSearchPaging(t *testing.T) {
+	first := &Probe{Query: "мем", Choices: []Choice{{Label: "▶️ a"}}}
+	first.Search = &pages{list: []*Probe{first}}
+	rows := func(pr *Probe) []string {
+		var out []string
+		for _, r := range keyboard("id", pr).Rows {
+			for _, b := range r {
+				out = append(out, b.Text+"|"+b.Data+"|"+b.URL)
+			}
+		}
+		return out
+	}
+	got := strings.Join(rows(first), "\n")
+	if strings.Contains(got, "pg:id:-") || !strings.Contains(got, "pg:id:1") ||
+		!strings.Contains(got, "tiktok.com/search?q=%D0%BC%D0%B5%D0%BC") {
+		t.Fatalf("first page:\n%s", got)
+	}
+	second := &Probe{Query: "мем", Page: 1, Search: first.Search, Choices: []Choice{{Label: "▶️ b"}}}
+	first.Search.put(1, second)
+	got = strings.Join(rows(second), "\n")
+	if !strings.Contains(got, "pg:id:0") || !strings.Contains(got, "pg:id:2") {
+		t.Fatalf("second page:\n%s", got)
+	}
+	first.Search.setEnd(2) // третья страница пустая: вперёд уже нельзя, назад можно
+	got = strings.Join(rows(second), "\n")
+	if strings.Contains(got, "pg:id:2") || !strings.Contains(got, "pg:id:0") {
+		t.Fatalf("after end:\n%s", got)
+	}
+	last := &Probe{Query: "мем", Page: maxPages - 1, Search: &pages{}}
+	if strings.Contains(strings.Join(rows(last), "\n"), fmt.Sprintf("pg:id:%d", maxPages)) {
+		t.Fatal("no page past maxPages")
+	}
+}

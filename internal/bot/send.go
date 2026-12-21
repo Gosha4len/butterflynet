@@ -129,6 +129,11 @@ func (b *Bot) sendOne(ctx context.Context, chat int64, it Item) error {
 		files = append(files, FilePart{"document", it.Path})
 		thumb()
 	}
+	if kb := convertKB(it); kb != nil && method != "sendDocument" {
+		if kj, err := json.Marshal(kb); err == nil {
+			f["reply_markup"] = string(kj)
+		}
+	}
 	return b.tg.Upload(ctx, method, f, files, nil)
 }
 

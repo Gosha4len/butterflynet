@@ -170,7 +170,28 @@ func (m Model) s(ru, en string) string {
 
 // ---------- updates ----------
 
+// Update рисует экран заново целиком, когда меняется экран или состояние шага (идёт → готово).
+// Иначе в некоторых терминалах (символы ✓ и ⠿ там считаются иной ширины) по краям
+// оставались куски старых кадров. Ход процентов по-прежнему рисуется частями, без мигания.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	oldScr := m.scr
+	oldStates := stepStates(m.steps)
+	nm, cmd := m.update(msg)
+	if mm, ok := nm.(Model); ok && (mm.scr != oldScr || stepStates(mm.steps) != oldStates) {
+		return nm, tea.Batch(cmd, tea.ClearScreen)
+	}
+	return nm, cmd
+}
+
+func stepStates(steps []app.Step) string {
+	b := make([]byte, len(steps))
+	for i, s := range steps {
+		b[i] = byte('0' + s.State)
+	}
+	return string(b)
+}
+
+func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height

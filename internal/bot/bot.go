@@ -264,8 +264,9 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 			return
 		}
 		pr := b.textProbe(ctx, text, t)
-		if pr == nil {
-			b.tg.Edit(ctx, m.Chat.ID, status, T("❌ Ничего не нашёл: ", "❌ Nothing found: ")+escape(text), nil)
+		if pr == nil { // на YouTube пусто: может, найдётся в ТикТоке
+			tk := &Keyboard{Rows: [][]Button{{{Text: T("🔎 Искать в TikTok", "🔎 Search TikTok"), URL: tiktokSearch(text)}}}}
+			b.tg.Edit(ctx, m.Chat.ID, status, T("❌ Ничего не нашёл: ", "❌ Nothing found: ")+escape(text), tk)
 			return
 		}
 		b.ask(ctx, m.Chat.ID, status, pr)
@@ -356,6 +357,19 @@ func keyboard(pid string, pr *Probe) *Keyboard {
 	if row != nil {
 		kb.Rows = append(kb.Rows, row)
 	}
+	if pr.Query != "" && pr.Search != nil { // поиск по словам: листать YouTube и искать в ТикТоке
+		var nav []Button
+		if pr.Page > 0 {
+			nav = append(nav, Button{Text: T("◀️ Назад", "◀️ Back"), Data: fmt.Sprintf("pg:%s:%d", pid, pr.Page-1)})
+		}
+		if pr.Search.hasNext(pr.Page) {
+			nav = append(nav, Button{Text: T("Ещё с YouTube ▶️", "More from YouTube ▶️"), Data: fmt.Sprintf("pg:%s:%d", pid, pr.Page+1)})
+		}
+		if nav != nil {
+			kb.Rows = append(kb.Rows, nav)
+		}
+		kb.Rows = append(kb.Rows, []Button{{Text: T("🔎 Искать в TikTok", "🔎 Search TikTok"), URL: tiktokSearch(pr.Query)}})
+	}
 	kb.Rows = append(kb.Rows, []Button{{Text: T("✖️ Отмена", "✖️ Cancel"), Data: "x:" + pid}})
 	return kb
 }
@@ -419,12 +433,39 @@ func (b *Bot) handleCallback(ctx context.Context, cq *CallbackQuery) {
 			return
 		}
 		b.runJob(ctx, chat, msg, pr, pr.Choices[idx])
+	case "pg":
+		pr := b.takePending(parts[1])
+		n := -1
+		if len(parts) == 3 {
+			n, _ = strconv.Atoi(parts[2])
+		}
+		if pr == nil || pr.Search == nil || n < 0 || n >= maxPages {
+			b.tg.Answer(ctx, cq.ID, T("Кнопки устарели, напиши ещё раз", "These buttons are old, write again"), true)
+			return
+		}
+		first := pr.Search.get(0)
+		np := first.Search.get(n)
+		if np == nil {
+			b.tg.Answer(ctx, cq.ID, "", false)
+			b.tg.Edit(ctx, chat, msg, T("🔍 Ищу ещё…", "🔍 Searching more…"), nil)
+			np = b.pageProbe(ctx, first, n)
+		} else {
+			b.tg.Answer(ctx, cq.ID, "", false)
+		}
+		if np == nil { // дальше пусто: остаёмся на этой странице, «Ещё» уже не покажется
+			cp := *pr // копия: у запомненной страницы вопрос остаётся прежним
+			np = &cp
+			np.Ask = T("Дальше на YouTube пусто. Что из этого?", "Nothing further on YouTube. Which one?")
+		}
+		b.ask(ctx, chat, msg, np)
 	case "stop":
 		if b.stopJob(chat, msg) {
 			b.tg.Answer(ctx, cq.ID, T("Останавливаю", "Stopping"), false)
 		} else {
 			b.tg.Answer(ctx, cq.ID, T("Уже не качается", "Not downloading any more"), false)
 		}
+	case "cv":
+		b.convertButton(ctx, cq, parts[1])
 	case "rel":
 		b.releaseButton(ctx, cq, parts[1])
 	case "set":

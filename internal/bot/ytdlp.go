@@ -63,6 +63,9 @@ type Probe struct {
 	Cols    int       // кнопок в ряд после первой (0 - по две)
 	OneCol  bool      // все кнопки по одной в ряд (длинные названия)
 	Confirm bool      // спросить кнопкой, даже если вариант один (альбом/плейлист)
+	Query   string    // поиск по словам: что искали (для листания и ТикТока)
+	Page    int       // номер страницы поиска, с нуля
+	Search  *pages    // все страницы этого поиска, чтобы листать назад без нового поиска
 }
 
 type Item struct {
@@ -239,6 +242,10 @@ func reason(stderr string) string {
 		strings.Contains(low, "private account"):
 		return T("Этот аккаунт закрыт, к сожалению, мы не можем это скачать.",
 			"This account is private, sorry, we cannot download it.")
+	case strings.Contains(low, "confirm your age"), strings.Contains(low, "age-restricted"),
+		strings.Contains(low, "inappropriate for some users"):
+		return T("Видео с ограничением по возрасту: сайт отдаёт его только тем, кто вошёл в аккаунт. Бот в аккаунты не входит.",
+			"This video is age-restricted: the site gives it only to signed-in users. The bot does not sign in.")
 	case strings.Contains(low, "login"), strings.Contains(low, "rate-limit"),
 		strings.Contains(low, "rate limit"), strings.Contains(low, "sign in"):
 		return T("Сайт просит войти в аккаунт (Instagram так иногда делает). Попробуй позже ещё раз.", "The site asks to log in (Instagram does this sometimes). Try again later.")

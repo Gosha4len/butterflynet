@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -365,10 +366,16 @@ func pick(t spTrack, cands []ytCand) (ytCand, bool, bool) {
 }
 
 func (b *Bot) siteSearch(ctx context.Context, prefix, site, query string) ([]ytCand, error) {
+	return b.siteSearchRange(ctx, prefix, site, query, 1, 8)
+}
+
+// siteSearchRange берёт результаты поиска с номера from по номер to (с единицы).
+func (b *Bot) siteSearchRange(ctx context.Context, prefix, site, query string, from, to int) ([]ytCand, error) {
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, b.cfg.YtDlp, "--ignore-config", "--no-warnings", "--flat-playlist", "-J",
-		"--playlist-end", "8", "--socket-timeout", "20", "--", prefix+query)
+		"--playlist-start", strconv.Itoa(from), "--playlist-end", strconv.Itoa(to),
+		"--socket-timeout", "20", "--", prefix+query)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err

@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -565,9 +566,12 @@ func (b *Bot) textProbe(ctx context.Context, raw string, q spTrack) *Probe {
 		song = catalogTrack(ctx, raw, q)
 		close(done)
 	}()
-	cands, _ = b.siteSearch(ctx, "ytsearch5:", "youtube", raw)
+	for try := 0; try < 2 && len(cands) == 0; try++ { // YouTube иногда отвечает пустым списком
+		cands, _ = b.siteSearchRange(ctx, fmt.Sprintf("ytsearch%d:", firstPage), "youtube", raw, 1, firstPage)
+	}
 	<-done
-	pr := &Probe{Title: "🔍 " + raw, Confirm: true, Cols: 1, Ask: T("Что из этого?", "Which one?")}
+	pr := &Probe{Title: "🔍 " + raw, Confirm: true, Cols: 1, Ask: T("Что из этого?", "Which one?"), Query: raw}
+	pr.Search = &pages{list: []*Probe{pr}}
 	if song.Source != "text" { // каталог узнал песню
 		pr.Spotify = []spTrack{song}
 		pr.Choices = append(pr.Choices, Choice{
@@ -592,6 +596,117 @@ func (b *Bot) textProbe(ctx context.Context, raw string, q spTrack) *Probe {
 		pr.OneCol = true
 	}
 	return pr
+}
+
+const (
+	firstPage = 5 // видео YouTube на первой странице (там ещё песня из каталога)
+	morePage  = 6 // видео на следующих страницах
+	maxPages  = 7 // дальше YouTube отдаёт уже мусор
+)
+
+// pages: страницы одного поиска. YouTube на один и тот же запрос отвечает по-разному
+// (то пусто, то в другом порядке), поэтому на «Ещё» берём сразу весь запас и листаем его.
+type pages struct {
+	mu      sync.Mutex
+	list    []*Probe
+	pool    []ytCand // видео для страниц 1+, без тех, что уже на первой
+	fetched bool
+	end     int // номер первой пустой страницы (0, пока не знаем)
+}
+
+func (s *pages) get(n int) *Probe {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n < len(s.list) {
+		return s.list[n]
+	}
+	return nil
+}
+
+func (s *pages) put(n int, pr *Probe) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for len(s.list) <= n {
+		s.list = append(s.list, nil)
+	}
+	s.list[n] = pr
+}
+
+func (s *pages) hasNext(n int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fetched && n*morePage >= len(s.pool) {
+		return false
+	}
+	return n+1 < maxPages && (s.end == 0 || n+1 < s.end)
+}
+
+func (s *pages) setEnd(n int) {
+	s.mu.Lock()
+	s.end = n
+	s.mu.Unlock()
+}
+
+// fill один раз забирает запас видео для всех следующих страниц.
+func (b *Bot) fill(ctx context.Context, first *Probe) []ytCand {
+	s := first.Search
+	s.mu.Lock()
+	done, pool := s.fetched, s.pool
+	s.mu.Unlock()
+	if done {
+		return pool
+	}
+	total := firstPage + (maxPages-1)*morePage
+	var cands []ytCand
+	for try := 0; try < 2 && len(cands) == 0; try++ { // YouTube иногда отвечает пустым списком
+		cands, _ = b.siteSearchRange(ctx, fmt.Sprintf("ytsearch%d:", total), "youtube", first.Query, 1, total)
+	}
+	shown := map[string]bool{}
+	for _, c := range first.Choices {
+		shown[c.Fmt] = true
+	}
+	pool = nil
+	for _, c := range cands {
+		if c.ID != "" && !shown[c.link()] {
+			shown[c.link()] = true
+			pool = append(pool, c)
+		}
+	}
+	s.mu.Lock()
+	if len(cands) > 0 { // пустой ответ не запоминаем: следующее нажатие попробует снова
+		s.pool, s.fetched = pool, true
+	}
+	s.mu.Unlock()
+	return pool
+}
+
+// pageProbe: страница n поиска (n >= 1). Уже открытую берёт из памяти. nil, если дальше пусто.
+func (b *Bot) pageProbe(ctx context.Context, first *Probe, n int) *Probe {
+	if pr := first.Search.get(n); pr != nil {
+		return pr
+	}
+	pool := b.fill(ctx, first)
+	from := (n - 1) * morePage
+	if n < 1 || from >= len(pool) {
+		first.Search.setEnd(n)
+		return nil
+	}
+	pr := &Probe{Title: first.Title, Confirm: true, OneCol: true, Ask: T("Что из этого?", "Which one?"),
+		Query: first.Query, Page: n, Search: first.Search}
+	for _, c := range pool[from:min(from+morePage, len(pool))] {
+		pr.Choices = append(pr.Choices, Choice{
+			Label: "▶️ " + truncRunes(c.Title, 40) + clock(c.Duration),
+			Mode:  "pick", Fmt: c.link(),
+		})
+	}
+	first.Search.put(n, pr)
+	return pr
+}
+
+// tiktokSearch: ссылка на поиск в ТикТоке. Сам бот там не ищет: ТикТок пускает в поиск
+// только вошедших, а человек в своём приложении уже вошёл.
+func tiktokSearch(q string) string {
+	return "https://www.tiktok.com/search?q=" + url.QueryEscape(q)
 }
 
 // clock: « · 3:14» или пусто.

@@ -47,7 +47,7 @@ func TestNoLongDash(t *testing.T) {
 	m := New(Options{Lang: "ru", NoAnim: true})
 	m.w, m.h = 100, 30
 	for _, v := range []string{m.viewMenu(), m.viewToken(), m.viewRemove(), m.viewLang()} {
-		if strings.Contains(v, "—") {
+		if strings.Contains(v, "\u2014") {
 			t.Fatal("a long dash on screen")
 		}
 	}
@@ -91,7 +91,7 @@ func TestAccessAndPeople(t *testing.T) {
 		t.Fatal("empty Enter goes on")
 	}
 	for _, v := range []string{m.viewAccess(), m.viewPeople()} {
-		if strings.Contains(v, "—") {
+		if strings.Contains(v, "\u2014") {
 			t.Fatal("a long dash on screen")
 		}
 	}

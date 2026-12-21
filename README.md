@@ -60,6 +60,8 @@ irm https://github.com/Gosha4len/butterflynet/releases/latest/download/install.p
 - Можно просто написать слова: `Скриптонит положение`. Бот покажет варианты: песню из каталогов Deezer и Apple Music (с правильным названием, длительностью и обложкой) и первые видео с YouTube, если это мем или ролик. Или поделись треком из приложения Шазам.
 - Instagram: видео, фото и карусели. Из карусели можно взять всё или одну часть по номеру. Закрытые аккаунты бот не качает: он не входит в аккаунты.
 - Фото и видео бот присылает так, как выберешь: обычно, со сжатием Telegram, или файлом, в оригинале.
+- В поиске по словам можно листать YouTube вперёд и назад, а кнопка «🔎 Искать в TikTok» открывает поиск ТикТока по тем же словам: нашёл там, кинул ссылку боту.
+- Под треком есть кнопка «🎙 Голосовым», под видео до минуты кнопка «⭕ Кружком»: бот перешлёт его голосовым сообщением или кружком.
 - Версии с логотипом поверх кадра (например, TikTok) бот не берёт.
 - Пока файл качается, его можно отменить кнопкой.
 - Когда выходит новая версия butterflyNET, бот один раз пишет хозяину, как обновиться. Кнопка «Понятно» убирает напоминание до следующей версии. Обновление трогает только то, что изменилось, а настройки остаются.
@@ -120,7 +122,7 @@ The installer walks you through making the bot in @BotFather, finds your Telegra
 
 The owner changes the bot name, description, avatar, language, who may use it and video quality from Telegram with `/settings`.
 
-Plain words without a link (`Love options bestie`) give a list: the song from the Deezer and Apple Music catalogs, and the first YouTube videos in case it is a meme or a clip. Instagram photos and carousels work too (all parts or one by number). Photos and videos come compressed or as original files, as you choose. Watermarked copies are never picked. A download can be cancelled with a button. When a new butterflyNET is out, the owner gets one message on how to update; an update touches only what changed.
+Plain words without a link (`Love options bestie`) give a list: the song from the Deezer and Apple Music catalogs, and the first YouTube videos in case it is a meme or a clip. Instagram photos and carousels work too (all parts or one by number). Photos and videos come compressed or as original files, as you choose. Search results can be paged back and forth, and a "Search TikTok" button opens TikTok search for the same words. Under a track there is an "As voice" button, under a video up to a minute an "As circle" button. Watermarked copies are never picked. A download can be cancelled with a button. When a new butterflyNET is out, the owner gets one message on how to update; an update touches only what changed.
 
 License: MIT.
 

@@ -27,6 +27,8 @@ var (
 	instaCode   = regexp.MustCompile(`^/(?:[^/]+/)?(?:p|reel|reels|tv)/([A-Za-z0-9_-]{5,})`)
 	instaCtx    = regexp.MustCompile(`"contextJSON":"((?:[^"\\]|\\.)*)"`)
 	instaImg    = regexp.MustCompile(`class="EmbeddedMediaImage"[^>]*?src="([^"]+)"`)
+	// пометки видео на странице: тогда картинка на ней только превью, а не фото
+	instaVidMark = regexp.MustCompile(`GraphVideo|is_video\\*":\s*true|PlayButtonSprite`)
 )
 
 // igMedia - одна часть поста.
@@ -157,7 +159,11 @@ func parseInstaEmbed(page string) ([]igMedia, string) {
 			}
 		}
 	}
-	// запасной путь: данных нет, но картинка на странице есть (одно фото)
+	// запасной путь: данных нет, но картинка на странице есть (одно фото).
+	// Если пост видео, это лишь его превью: пусть видео достаёт yt-dlp.
+	if instaVidMark.MatchString(page) {
+		return nil, ""
+	}
 	if m := instaImg.FindStringSubmatch(page); m != nil {
 		return []igMedia{{URL: strings.ReplaceAll(m[1], "&amp;", "&")}}, ""
 	}

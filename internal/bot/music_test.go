@@ -137,7 +137,7 @@ func TestMetaFromCand(t *testing.T) {
 	cases := map[string][2]string{
 		"Скриптонит - Положение":                        {"Скриптонит", "Положение"},
 		"Скриптонит - Положение (Official Video)":       {"Скриптонит", "Положение"},
-		"Скриптонит — Положение [Lyrics] | Альбом 2017": {"Скриптонит", "Положение"},
+		"Скриптонит \u2014 Положение [Lyrics] | Альбом 2017": {"Скриптонит", "Положение"},
 		"Скриптонит – Положение (клип 2017)":            {"Скриптонит", "Положение"},
 		"Положение": {"", "Положение"},
 	}
@@ -233,5 +233,25 @@ func TestLiveTextProbe(t *testing.T) {
 	}
 	for _, c := range pr.Choices {
 		t.Logf("%s  [%s]", c.Label, c.Mode)
+	}
+	seen := map[string]bool{}
+	for _, c := range pr.Choices {
+		seen[c.Fmt] = true
+	}
+	for n := 1; n <= 3; n++ { // листание: страницы не повторяют друг друга
+		np := b.pageProbe(context.Background(), pr, n)
+		if np == nil {
+			t.Fatalf("page %d empty", n)
+		}
+		for _, c := range np.Choices {
+			if c.Fmt != "" && seen[c.Fmt] {
+				t.Fatalf("page %d repeats %s", n, c.Label)
+			}
+			seen[c.Fmt] = true
+			t.Logf("p%d %s", n, c.Label)
+		}
+	}
+	if b.pageProbe(context.Background(), pr, 1) != pr.Search.get(1) {
+		t.Fatal("page 1 must come from memory")
 	}
 }

@@ -65,6 +65,12 @@ func TestParseInstaEmbedSingleAndFallback(t *testing.T) {
 	if len(ms) != 1 || ms[0].URL != "https://x.cdninstagram.com/b.jpg?a=1&b=2" {
 		t.Fatalf("fallback: %+v", ms)
 	}
+	// видео без данных: картинка на странице только превью, фото из неё делать нельзя
+	reel := `"contextJSON":"{\"context\":{\"type\":\"GraphVideo\",\"is_video\":true},\"gql_data\":null}"` +
+		`<span class="Sprite PlayButtonSprite"></span><img class="EmbeddedMediaImage" src="https://x.cdninstagram.com/thumb.jpg">`
+	if ms, _ := parseInstaEmbed(reel); ms != nil {
+		t.Fatalf("reel thumbnail taken as photo: %+v", ms)
+	}
 	if ms, _ := parseInstaEmbed("<html></html>"); ms != nil {
 		t.Fatal("empty page must give nothing")
 	}
@@ -162,5 +168,12 @@ func TestLiveInstaCode(t *testing.T) {
 	t.Logf("owner %q err %v", owner, err)
 	for _, m := range ms {
 		t.Logf("video %v %dx%d %.80s", m.Video, m.Width, m.Height, m.URL)
+	}
+}
+
+func TestAgeReason(t *testing.T) {
+	got := reason("ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users.")
+	if !strings.Contains(got, "возраст") && !strings.Contains(got, "age-restricted") {
+		t.Fatalf("age: %q", got)
 	}
 }
