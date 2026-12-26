@@ -60,6 +60,7 @@ type Plan struct {
 	// who may use the bot: config.AccessOwner, AccessList or AccessAll, and the people with notes
 	Access string
 	People []config.Person
+	Keep   int // hours to keep big files, 0 = do not keep
 }
 
 func Layout() (config.Layout, error) { return config.Detect() }
@@ -306,7 +307,7 @@ func Install(ctx context.Context, l config.Layout, p *Plan, emit func(Event)) (r
 		if err := config.WriteToken(l.TokenFile(), p.Token); err != nil {
 			return err
 		}
-		s := &config.Settings{Lang: p.Lang, Owner: p.Owner.ID, Access: p.Access}
+		s := &config.Settings{Lang: p.Lang, Owner: p.Owner.ID, Access: p.Access, KeepHours: p.Keep}
 		if old, err := config.LoadSettings(l.SettingsFile()); err == nil {
 			s.People, s.MaxP, s.BotAPIURL, s.Langs = old.People, old.MaxP, old.BotAPIURL, old.Langs // a reinstall keeps the people list
 		}

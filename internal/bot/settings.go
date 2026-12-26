@@ -76,14 +76,15 @@ func (b *Bot) settingsMenu(ctx context.Context) (string, *Keyboard) {
 		lang = "English"
 	}
 	text := fmt.Sprintf(T(ctx,
-		"<b>⚙️ Настройки</b>\n\nИмя: <b>%s</b>\nАдрес: @%s\nЯзык: %s\nКачество до: %dp\nКто пользуется: %s",
-		"<b>⚙️ Settings</b>\n\nName: <b>%s</b>\nAddress: @%s\nLanguage: %s\nQuality up to: %dp\nWho may use it: %s"),
-		escape(me.FirstName), escape(me.Username), lang, s.MaxP, accessLine(ctx, &s))
+		"<b>⚙️ Настройки</b>\n\nИмя: <b>%s</b>\nАдрес: @%s\nЯзык: %s\nКачество до: %dp\nКто пользуется: %s\nБольшие файлы: %s",
+		"<b>⚙️ Settings</b>\n\nName: <b>%s</b>\nAddress: @%s\nLanguage: %s\nQuality up to: %dp\nWho may use it: %s\nBig files: %s"),
+		escape(me.FirstName), escape(me.Username), lang, s.MaxP, accessLine(ctx, &s), config.KeepName(s.KeepHours, langOf(ctx)))
 	kb := &Keyboard{Rows: [][]Button{
 		{btn(T(ctx, "✏️ Имя", "✏️ Name"), "set:name"), btn(T(ctx, "🖼 Аватарка", "🖼 Photo"), "set:photo")},
 		{btn(T(ctx, "📝 Описание", "📝 Description"), "set:desc"), btn(T(ctx, "🌐 Язык", "🌐 Language"), "set:lang")},
 		{btn(T(ctx, "👥 Кто пользуется", "👥 Who may use it"), "set:people"), btn(T(ctx, "🎞 Качество", "🎞 Quality"), "set:q")},
 		{btn(T(ctx, "🔗 Сменить @адрес", "🔗 Change @address"), "set:user")},
+		{btn(T(ctx, "🗂 Хранение файлов", "🗂 Keeping files"), "set:keep")},
 		{btn(T(ctx, "✖️ Закрыть", "✖️ Close"), "set:close")},
 	}}
 	return text, kb
@@ -169,6 +170,37 @@ func (b *Bot) settingsButton(ctx context.Context, cq *CallbackQuery, args []stri
 			b.cfg.MaxP = p
 		}
 		b.showSettings(ctx, chat, msg)
+	case "keep":
+		if arg(1) == "own" {
+			b.setWait(chat, "keep")
+			b.tg.Edit(ctx, chat, msg, T(ctx, "Напиши срок, например: 6 часов, 3 дня, 2 недели. Самое большее 30 дней.",
+				"Write how long, like: 6 hours, 3 days, 2 weeks. At most 30 days."), &Keyboard{Rows: [][]Button{backRow(ctx)}})
+			return
+		}
+		if n, err := strconv.Atoi(arg(1)); err == nil && n >= 0 && n <= config.KeepMax {
+			b.setKeep(n)
+			b.showSettings(ctx, chat, msg)
+			return
+		}
+		b.setWait(chat, "")
+		cur := b.snapshot().KeepHours
+		name := func(h int) string {
+			n := config.KeepName(h, langOf(ctx))
+			if h == cur {
+				n = "✅ " + n
+			}
+			return n
+		}
+		var row []Button
+		kb := &Keyboard{}
+		for _, h := range config.KeepChoices {
+			if row = append(row, btn(name(h), "set:keep:"+strconv.Itoa(h))); len(row) == 2 {
+				kb.Rows, row = append(kb.Rows, row), nil
+			}
+		}
+		kb.Rows = append(kb.Rows, []Button{btn(T(ctx, "✏️ Свой срок", "✏️ Your own"), "set:keep:own"), btn(name(0), "set:keep:0")}, backRow(ctx))
+		b.tg.Edit(ctx, chat, msg, T(ctx, "Сколько хранить на компьютере скачанные файлы больше 20 МБ?\n\nПока файл хранится, под ним работают кнопки: обрезать, кружок, гифка, звук. Файлы поменьше хранить не нужно, их Telegram отдаёт сам. Всего займёт не больше 5 ГБ, потом удаляются самые старые.",
+			"How long to keep downloaded files over 20 MB on the computer?\n\nWhile a file is kept, its buttons work: cut, circle, GIF, sound. Smaller files need no copy, Telegram gives them back. It takes 5 GB at most, then the oldest are deleted."), kb)
 	case "people":
 		b.showPeople(ctx, chat, msg)
 	case "mode":
@@ -259,6 +291,15 @@ func (b *Bot) showPeople(ctx context.Context, chat, msg int64) {
 	}
 	kb.Rows = append(kb.Rows, []Button{btn(T(ctx, "➕ Добавить человека", "➕ Add a person"), "set:add")}, backRow(ctx))
 	b.tg.Edit(ctx, chat, msg, text, kb)
+}
+
+func (b *Bot) setKeep(hours int) error {
+	err := b.change(func(s *config.Settings) { s.KeepHours = hours })
+	if err != nil {
+		log.Printf("settings: %v", err)
+	}
+	b.sweep() // срок стал короче: лишнее удалить сразу
+	return err
 }
 
 func removeKeyboard() map[string]any { return map[string]any{"remove_keyboard": true} }
@@ -364,6 +405,14 @@ func (b *Bot) settingsInput(ctx context.Context, m *Message) bool {
 		return true
 	}
 	switch what {
+	case "keep":
+		h, ok := config.ParseKeep(text)
+		if !ok {
+			b.tg.Send(ctx, chat, T(ctx, "Не понял срок. Напиши, например: 6 часов, 3 дня. Самое большее 30 дней.",
+				"I did not get it. Write it like: 6 hours, 3 days. At most 30 days."), m.MessageID, nil)
+			return true
+		}
+		done(b.setKeep(h))
 	case "name":
 		if text == "" || utf8.RuneCountInString(text) > 64 {
 			b.tg.Send(ctx, chat, T(ctx, "Нужно от 1 до 64 знаков, пришли ещё раз.", "It must be 1 to 64 characters, send again."), m.MessageID, nil)

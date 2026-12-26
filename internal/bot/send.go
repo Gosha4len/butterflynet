@@ -129,12 +129,19 @@ func (b *Bot) sendOne(ctx context.Context, chat int64, it Item) error {
 		files = append(files, FilePart{"document", it.Path})
 		thumb()
 	}
-	if kb := convertKB(ctx, it); kb != nil && method != "sendDocument" {
+	if kb := b.sentKB(ctx, it); kb != nil && method != "sendDocument" {
 		if kj, err := json.Marshal(kb); err == nil {
 			f["reply_markup"] = string(kj)
 		}
 	}
-	return b.tg.Upload(ctx, method, f, files, nil)
+	var sent Message
+	if err := b.tg.Upload(ctx, method, f, files, &sent); err != nil {
+		return err
+	}
+	if method == "sendVideo" || method == "sendAudio" {
+		b.keep(chat, sent.MessageID, it.Path)
+	}
+	return nil
 }
 
 func (b *Bot) sendGroup(ctx context.Context, chat int64, items []Item) error {

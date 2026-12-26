@@ -48,6 +48,8 @@ type TGFile struct {
 	MimeType  string `json:"mime_type"`
 	Title     string `json:"title"`
 	Performer string `json:"performer"`
+
+	chat, msg int64 // сообщение бота с этим файлом: по нему ищем свою копию
 }
 
 type SharedUser struct {

@@ -108,11 +108,16 @@ func convertRows(ctx context.Context, kind string, duration int, mp3 bool) *Keyb
 	return nil
 }
 
-// convertKB: кнопки под файлом, который отправляет бот. Больше 20 МБ обратно не забрать, там кнопок нет.
-func convertKB(ctx context.Context, it Item) *Keyboard {
-	if fileSize(it.Path) > getFileMax {
+// sentKB: кнопки под файлом, который отправляет бот. Больше 20 МБ Telegram обратно не отдаст,
+// там кнопки есть, только если бот хранит свою копию.
+func (b *Bot) sentKB(ctx context.Context, it Item) *Keyboard {
+	if fileSize(it.Path) > getFileMax && b.keepFor() == 0 {
 		return nil
 	}
+	return convertKB(ctx, it)
+}
+
+func convertKB(ctx context.Context, it Item) *Keyboard {
 	return convertRows(ctx, it.Kind, it.Duration, strings.EqualFold(filepath.Ext(it.Path), ".mp3"))
 }
 
@@ -246,12 +251,13 @@ func (b *Bot) convertButton(ctx context.Context, cq *CallbackQuery, kind string)
 		b.tg.Answer(ctx, cq.ID, T(ctx, "Файла тут уже нет", "The file is gone"), true)
 		return
 	}
-	if src.FileSize > getFileMax {
-		b.tg.Answer(ctx, cq.ID, T(ctx, "Файл больше 20 МБ: Telegram не отдаёт боту такие обратно.",
-			"The file is over 20 MB: Telegram does not give such files back to bots."), true)
+	chat, msg := m.Chat.ID, m.MessageID
+	if src.FileSize > getFileMax && b.kept(chat, msg) == "" {
+		b.tg.Answer(ctx, cq.ID, T(ctx, "Файл больше 20 МБ, и копии на компьютере уже нет. Кинь ссылку ещё раз.",
+			"The file is over 20 MB and the copy on the computer is gone. Send the link again."), true)
 		return
 	}
-	chat, msg := m.Chat.ID, m.MessageID
+	src.chat, src.msg = chat, msg      // где искать копию
 	if strings.Contains("tge", kind) { // сначала спросить; кнопку не убираем, резать можно много раз
 		b.tg.Answer(ctx, cq.ID, "", false)
 		b.askEdit(ctx, chat, msg, &edit{src: src, what: what, kind: kind})
@@ -325,18 +331,24 @@ func (b *Bot) convert(ctx context.Context, chat int64, src *TGFile, what string,
 		return ctx.Err()
 	}
 	defer func() { <-b.sem }()
-	data, err := b.tg.GetFile(ctx, src.FileID, getFileMax)
-	if err != nil {
-		return err
-	}
 	dir := filepath.Join(b.cfg.Work, randHex(8))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
 	in := filepath.Join(dir, "in")
-	if err := os.WriteFile(in, data, 0o600); err != nil {
-		return err
+	if p := b.kept(src.chat, src.msg); src.FileSize > getFileMax && p != "" {
+		if err := os.Link(p, in); err != nil { // ссылка: копию могут удалить по сроку прямо во время работы
+			in = p
+		}
+	} else {
+		data, err := b.tg.GetFile(ctx, src.FileID, getFileMax)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(in, data, 0o600); err != nil {
+			return err
+		}
 	}
 	dur := src.Duration
 	if job.to > 0 {

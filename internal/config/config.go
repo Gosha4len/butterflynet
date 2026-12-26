@@ -119,6 +119,7 @@ type Settings struct {
 	MaxJobs    int              `json:"max_jobs,omitempty"`
 	MaxItems   int              `json:"max_items,omitempty"`
 	SpotifyMax int              `json:"spotify_max,omitempty"`
+	KeepHours  int              `json:"keep_hours,omitempty"` // сколько хранить большие файлы, 0 - не хранить
 }
 
 func (s *Settings) Defaults() {
@@ -146,6 +147,7 @@ func (s *Settings) Defaults() {
 	if s.MaxItems <= 0 {
 		s.MaxItems = 10
 	}
+	s.KeepHours = min(max(s.KeepHours, 0), KeepMax)
 	if s.SpotifyMax <= 0 {
 		s.SpotifyMax = 50
 	}

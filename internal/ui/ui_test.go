@@ -87,7 +87,7 @@ func TestAccessAndPeople(t *testing.T) {
 		t.Fatalf("%+v", m.people)
 	}
 	m = press(m, "enter")
-	if m.scr != scConfirm {
+	if m.scr != scKeep {
 		t.Fatal("empty Enter goes on")
 	}
 	for _, v := range []string{m.viewAccess(), m.viewPeople()} {
@@ -135,4 +135,33 @@ func TestUpdateWithoutRestart(t *testing.T) {
 	if menuItems[1].id != "update" || menuItems[2].id != "restart" {
 		t.Fatal("menu order")
 	}
+}
+
+func TestKeepScreen(t *testing.T) {
+	start := func() Model {
+		m := New(Options{Lang: "ru", NoAnim: true})
+		m.scr = scAccess
+		return press(m, "1")
+	}
+	for key, want := range map[string]int{"enter": 1, "2": 12, "3": 24, "4": 168, "6": 0} {
+		if m := press(start(), key); m.scr != scConfirm || m.keep != want {
+			t.Errorf("%s: screen %d keep %d", key, m.scr, m.keep)
+		}
+	}
+	m := press(start(), "5")
+	m.input = []rune("99 дней")
+	if m = press(m, "enter"); m.scr != scKeepOwn || m.inputErr == "" {
+		t.Error("99 days must be refused")
+	}
+	m = press(start(), "5")
+	m.input = []rune("3 дня")
+	if m = press(m, "enter"); m.scr != scConfirm || m.keep != 72 {
+		t.Errorf("own: screen %d keep %d", m.scr, m.keep)
+	}
+	for _, v := range []string{start().viewKeep(), m.viewKeepOwn()} {
+		if strings.Contains(v, "\u2014") {
+			t.Error("a long dash on screen")
+		}
+	}
+	t.Log("\n" + start().viewKeep())
 }

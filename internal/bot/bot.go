@@ -154,6 +154,7 @@ func Run(ctx context.Context, l config.Layout) error {
 	b.setCommands(ctx)
 	b.loadRelease()
 	go b.autoUpdate(ctx)
+	go b.sweepLoop(ctx)
 	log.Printf("butterflyNET started: access %s, %d in the list, limit %d MB, yt-dlp %s", s.Access, len(s.People), cfg.Limit>>20, cfg.YtDlp)
 	b.run(ctx)
 	log.Print("stopped")

@@ -32,6 +32,8 @@ const (
 	scOwner
 	scAccess
 	scPeople
+	scKeep
+	scKeepOwn
 	scConfirm
 	scRunning
 	scResult
@@ -85,6 +87,7 @@ type Model struct {
 	cancel   context.CancelFunc
 	access   string
 	people   []config.Person
+	keep     int // hours to keep big files
 
 	steps  []app.Step
 	events chan tea.Msg
@@ -387,7 +390,7 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if m.access == config.AccessList {
 				m.scr, m.input, m.inputErr = scPeople, nil, ""
 			} else {
-				m.scr = scConfirm
+				m.scr, m.cur = scKeep, 0
 			}
 		case "esc":
 			m.scr = scOwner
@@ -399,7 +402,7 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "enter":
 			line := strings.TrimSpace(string(m.input))
 			if line == "" {
-				m.scr, m.inputErr = scConfirm, ""
+				m.scr, m.cur, m.inputErr = scKeep, 0, ""
 				return m, nil
 			}
 			p, ok := config.ParsePerson(line)
@@ -439,6 +442,53 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				}
 				m.inputErr = ""
 			}
+		}
+	case scKeep:
+		n := len(config.KeepChoices) + 2 // ещё «свой срок» и «не хранить»
+		switch key {
+		case "up", "k":
+			m.cur = (m.cur + n - 1) % n
+		case "down", "j", "tab":
+			m.cur = (m.cur + 1) % n
+		case "1", "2", "3", "4", "5", "6":
+			m.cur = int(key[0] - '1')
+			fallthrough
+		case "enter":
+			switch {
+			case m.cur < len(config.KeepChoices):
+				m.keep, m.scr = config.KeepChoices[m.cur], scConfirm
+			case m.cur == n-2:
+				m.scr, m.input, m.inputErr = scKeepOwn, nil, ""
+			default:
+				m.keep, m.scr = 0, scConfirm
+			}
+		case "esc":
+			m.scr, m.cur = scAccess, 0
+		}
+	case scKeepOwn:
+		switch key {
+		case "esc":
+			m.scr, m.input, m.inputErr = scKeep, nil, ""
+		case "enter":
+			h, ok := config.ParseKeep(string(m.input))
+			if !ok {
+				m.inputErr = m.s("Напиши, например: 6 часов, 3 дня, 2 недели. Самое большее 30 дней.", "Write it like: 6 hours, 3 days, 2 weeks. At most 30 days.")
+				return m, nil
+			}
+			m.keep, m.scr, m.input, m.inputErr = h, scConfirm, nil, ""
+		case "backspace":
+			if len(m.input) > 0 {
+				m.input = m.input[:len(m.input)-1]
+			}
+		case "space":
+			m.input = append(m.input, ' ')
+		default:
+			for _, r := range k.Text {
+				if unicode.IsPrint(r) && len(m.input) < 30 {
+					m.input = append(m.input, r)
+				}
+			}
+			m.inputErr = ""
 		}
 	case scConfirm:
 		switch key {
@@ -529,7 +579,7 @@ func (m Model) startRun() (tea.Model, tea.Cmd) {
 	switch m.mode {
 	case "install":
 		m.steps = app.InstallSteps(false)
-		plan := &app.Plan{Lang: m.lang, Token: m.token, Bot: m.bot, Owner: m.owner, Access: m.access, People: m.people}
+		plan := &app.Plan{Lang: m.lang, Token: m.token, Bot: m.bot, Owner: m.owner, Access: m.access, People: m.people, Keep: m.keep}
 		work = func() error {
 			_, err := app.Install(context.Background(), l, plan, emit)
 			return err
@@ -616,6 +666,10 @@ func (m Model) View() tea.View {
 		body = m.viewAccess()
 	case scPeople:
 		body = m.viewPeople()
+	case scKeep:
+		body = m.viewKeep()
+	case scKeepOwn:
+		body = m.viewKeepOwn()
 	case scConfirm:
 		body = m.viewConfirm()
 	case scRunning:
@@ -1315,6 +1369,44 @@ func (m Model) viewPeople() string {
 	return stBox.Render(b.String())
 }
 
+func (m Model) viewKeep() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	b.WriteString(stTitle.Render(m.s("Сколько хранить большие файлы?", "How long to keep big files?")) + "\n\n")
+	b.WriteString(m.s("Пока скачанный файл лежит на компьютере, под ним работают кнопки:\nобрезать, кружок, гифка, достать звук. Это только про файлы больше 20 МБ,\nостальные Telegram отдаёт боту сам.",
+		"While a downloaded file is on this computer, its buttons work:\ncut, circle, GIF, get the sound. Only for files over 20 MB,\nTelegram gives the smaller ones back to the bot.") + "\n\n")
+	var opts [][2]string
+	for _, h := range config.KeepChoices {
+		opts = append(opts, [2]string{config.KeepName(h, m.lang), ""})
+	}
+	opts = append(opts, [2]string{m.s("Свой срок", "Your own"), m.s("от часа до 30 дней", "from an hour to 30 days")},
+		[2]string{m.s("Не хранить", "Do not keep"), m.s("удалять сразу после отправки", "delete right after sending")})
+	for i, o := range opts {
+		b.WriteString(m.item(i == m.cur, fmt.Sprintf("%d  %s", i+1, o[0]), o[1]))
+	}
+	b.WriteString("\n" + m.s("Займёт не больше 5 ГБ. Потом меняется в боте: /settings → Хранение файлов.",
+		"Takes 5 GB at most. You can change it later in the bot: /settings → Keeping files.") + "\n\n")
+	b.WriteString(stDim.Render(m.s("↑/↓ · Enter - выбрать · Esc - назад", "↑/↓ · Enter - choose · Esc - back")))
+	return stBox.Render(b.String())
+}
+
+func (m Model) viewKeepOwn() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	b.WriteString(stTitle.Render(m.s("Свой срок", "Your own time")) + "\n\n")
+	b.WriteString(m.s("Например: 6 часов, 3 дня, 2 недели", "Like: 6 hours, 3 days, 2 weeks") + "\n\n")
+	b.WriteString("  " + stSel.Render("› ") + string(m.input))
+	if m.frame%16 < 8 {
+		b.WriteString(stSel.Render("▌"))
+	}
+	b.WriteString("\n")
+	if m.inputErr != "" {
+		b.WriteString("\n" + stBad.Render("✗ ") + m.inputErr + "\n")
+	}
+	b.WriteString("\n" + stDim.Render(m.s("Enter - дальше · Esc - назад", "Enter - continue · Esc - back")))
+	return stBox.Render(b.String())
+}
+
 func (m Model) viewConfirm() string {
 	var b strings.Builder
 	b.WriteString(m.header() + "\n\n")
@@ -1325,6 +1417,7 @@ func (m Model) viewConfirm() string {
 		{m.s("Хозяин", "Owner"), fmt.Sprintf("%s (ID %d)", m.owner.FirstName, m.owner.ID)},
 		{m.s("Язык бота", "Bot language"), map[string]string{"ru": "Русский", "en": "English"}[m.lang]},
 		{m.s("Доступ", "Access"), m.accessName(m.access)},
+		{m.s("Большие файлы", "Big files"), config.KeepName(m.keep, m.lang)},
 		{m.s("Программа", "Program"), l.App},
 		{m.s("Настройки", "Settings"), l.State},
 	}
