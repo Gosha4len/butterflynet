@@ -108,16 +108,17 @@ type Person struct {
 
 // Settings are what the owner can change from Telegram (/settings).
 type Settings struct {
-	Lang       string   `json:"lang"`   // ru | en
-	Owner      int64    `json:"owner"`  // Telegram ID of the owner
-	Access     string   `json:"access"` // owner | list | all
-	People     []Person `json:"people"`
-	Allowed    []int64  `json:"allowed,omitempty"` // old format, moved into People when loaded
-	BotAPIURL  string   `json:"bot_api_url,omitempty"`
-	MaxP       int      `json:"max_p,omitempty"`
-	MaxJobs    int      `json:"max_jobs,omitempty"`
-	MaxItems   int      `json:"max_items,omitempty"`
-	SpotifyMax int      `json:"spotify_max,omitempty"`
+	Lang       string           `json:"lang"`   // ru | en
+	Owner      int64            `json:"owner"`  // Telegram ID of the owner
+	Access     string           `json:"access"` // owner | list | all
+	People     []Person         `json:"people"`
+	Langs      map[int64]string `json:"langs,omitempty"`   // язык, который человек выбрал сам
+	Allowed    []int64          `json:"allowed,omitempty"` // old format, moved into People when loaded
+	BotAPIURL  string           `json:"bot_api_url,omitempty"`
+	MaxP       int              `json:"max_p,omitempty"`
+	MaxJobs    int              `json:"max_jobs,omitempty"`
+	MaxItems   int              `json:"max_items,omitempty"`
+	SpotifyMax int              `json:"spotify_max,omitempty"`
 }
 
 func (s *Settings) Defaults() {

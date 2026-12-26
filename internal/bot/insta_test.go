@@ -50,7 +50,7 @@ func TestParseInstaEmbedCarousel(t *testing.T) {
 	if !hasPhoto(ms) {
 		t.Fatal("hasPhoto")
 	}
-	pr := instaProbe("u", ms, owner, 10)
+	pr := instaProbe(context.Background(), "u", ms, owner, 10)
 	if pr.Choices[0].Mode != "insta" || !strings.Contains(pr.Title, "@kim") {
 		t.Fatalf("probe %+v", pr)
 	}
@@ -115,11 +115,11 @@ func mustPage(t *testing.T) string {
 
 func TestInstaPickAndHow(t *testing.T) {
 	ms := []igMedia{{URL: "a"}, {URL: "b", Video: true}, {URL: "c"}}
-	pr := instaProbe("https://www.instagram.com/p/abcdef/", ms, "", 10)
+	pr := instaProbe(context.Background(), "https://www.instagram.com/p/abcdef/", ms, "", 10)
 	if len(pr.Choices) != 4 || pr.Choices[0].Fmt != "all" || pr.Choices[2].Label != "🎬 2" {
 		t.Fatalf("%+v", pr.Choices)
 	}
-	kb := keyboard("id", pr)
+	kb := keyboard(context.Background(), "id", pr)
 	if len(kb.Rows[0]) != 1 || len(kb.Rows[1]) != 3 { // «Все» своей строкой, номера в ряд
 		t.Fatalf("%+v", kb.Rows)
 	}
@@ -132,7 +132,7 @@ func TestInstaPickAndHow(t *testing.T) {
 	if !needsHow(pr.Choices[2]) {
 		t.Fatal("insta must ask how")
 	}
-	h := howProbe(pr, pr.Choices[2])
+	h := howProbe(context.Background(), pr, pr.Choices[2])
 	if len(h.Choices) != 2 || h.Choices[0].AsFile || !h.Choices[1].AsFile || needsHow(h.Choices[1]) || h.Choices[1].Fmt != "2" {
 		t.Fatalf("%+v", h.Choices)
 	}
@@ -145,14 +145,14 @@ func TestInstaPickAndHow(t *testing.T) {
 }
 
 func TestInstaNoFormatsReason(t *testing.T) {
-	msg := reason("ERROR: [Instagram] DgymBRNIy1b: No video formats found!; please report this issue")
+	msg := reason(context.Background(), "ERROR: [Instagram] DgymBRNIy1b: No video formats found!; please report this issue")
 	if !strings.Contains(msg, "Инста") && !strings.Contains(msg, "Instagram did not") {
 		t.Fatal(msg)
 	}
 }
 
 func TestPrivateAccountReason(t *testing.T) {
-	msg := reason("ERROR: [Instagram] Dfw: This content is only available for registered users who follow this account. Use --cookies-from-browser")
+	msg := reason(context.Background(), "ERROR: [Instagram] Dfw: This content is only available for registered users who follow this account. Use --cookies-from-browser")
 	if !strings.Contains(msg, "аккаунт закрыт") && !strings.Contains(msg, "private") {
 		t.Fatal(msg)
 	}
@@ -172,7 +172,7 @@ func TestLiveInstaCode(t *testing.T) {
 }
 
 func TestAgeReason(t *testing.T) {
-	got := reason("ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users.")
+	got := reason(context.Background(), "ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users.")
 	if !strings.Contains(got, "возраст") && !strings.Contains(got, "age-restricted") {
 		t.Fatalf("age: %q", got)
 	}

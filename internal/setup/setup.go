@@ -125,7 +125,18 @@ func Profile(ctx context.Context, token, name, about, lang string) error {
 	if err := t.Call(ctx, "setMyShortDescription", map[string]any{"short_description": about}, nil); err != nil {
 		return fmt.Errorf("description: %w", err)
 	}
-	return t.Call(ctx, "setMyDescription", map[string]any{"description": DefaultIntro(lang)}, nil)
+	if err := t.Call(ctx, "setMyDescription", map[string]any{"description": DefaultIntro(lang)}, nil); err != nil {
+		return err
+	}
+	// тем, у кого Telegram на другом языке, описание на нём
+	other := "en"
+	if lang == "en" {
+		other = "ru"
+	}
+	if err := t.Call(ctx, "setMyShortDescription", map[string]any{"short_description": DefaultAbout(other), "language_code": other}, nil); err != nil {
+		return err
+	}
+	return t.Call(ctx, "setMyDescription", map[string]any{"description": DefaultIntro(other), "language_code": other}, nil)
 }
 
 func DefaultAbout(lang string) string {

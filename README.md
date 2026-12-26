@@ -61,8 +61,10 @@ irm https://github.com/Gosha4len/butterflynet/releases/latest/download/install.p
 - Instagram: видео, фото и карусели. Из карусели можно взять всё или одну часть по номеру. Закрытые аккаунты бот не качает: он не входит в аккаунты.
 - Фото и видео бот присылает так, как выберешь: обычно, со сжатием Telegram, или файлом, в оригинале.
 - В поиске по словам можно листать YouTube вперёд и назад, а кнопка «🔎 Искать в TikTok» открывает поиск ТикТока по тем же словам: нашёл там, кинул ссылку боту.
-- Под файлами есть кнопки: «🎵 Достать звук» (MP3 из видео), «🎙 Голосовым» и «⭕ Кружком» (для длинного видео берётся первая минута).
-- Можно прислать свой файл: видео, аудио, голосовое или кружок, до 20 МБ. Бот сделает из него MP3, голосовое или кружок.
+- Под файлами есть кнопки. Видео: «🎵 Достать звук», «✂️ Обрезать», «⭕ Кружком» и «🎞 Гифкой». Трек: «🎙 Голосовым», «✂️ Обрезать» и «✏️ Название и обложка».
+- Для обрезки и гифки пишешь начало и конец: `0:45 1:15`. Гифка бывает до 30 секунд, кружок до минуты.
+- Можно прислать свой файл до 20 МБ: видео, аудио, голосовое или кружок. Под ним появятся те же кнопки.
+- Язык у каждого свой: бот смотрит на язык Telegram у человека и отвечает по-русски или по-английски. Поменять можно командой `/language`.
 - Версии с логотипом поверх кадра (например, TikTok) бот не берёт.
 - Пока файл качается, его можно отменить кнопкой.
 - Когда выходит новая версия butterflyNET, бот один раз пишет хозяину, как обновиться. Кнопка «Понятно» убирает напоминание до следующей версии. Обновление трогает только то, что изменилось, а настройки остаются.
@@ -123,7 +125,7 @@ The installer walks you through making the bot in @BotFather, finds your Telegra
 
 The owner changes the bot name, description, avatar, language, who may use it and video quality from Telegram with `/settings`.
 
-Plain words without a link (`Love options bestie`) give a list: the song from the Deezer and Apple Music catalogs, and the first YouTube videos in case it is a meme or a clip. Instagram photos and carousels work too (all parts or one by number). Photos and videos come compressed or as original files, as you choose. Search results can be paged back and forth, and a "Search TikTok" button opens TikTok search for the same words. Files come with buttons: get the sound as MP3, send as a voice message or as a circle (the first minute of a long video). You can also send the bot your own video, audio, voice message or circle, up to 20 MB, and use the same buttons. Watermarked copies are never picked. A download can be cancelled with a button. When a new butterflyNET is out, the owner gets one message on how to update; an update touches only what changed.
+Plain words without a link (`Love options bestie`) give a list: the song from the Deezer and Apple Music catalogs, and the first YouTube videos in case it is a meme or a clip. Instagram photos and carousels work too (all parts or one by number). Photos and videos come compressed or as original files, as you choose. Search results can be paged back and forth, and a "Search TikTok" button opens TikTok search for the same words. Files come with buttons. Video: get the sound, cut, send as a circle or a GIF. Track: send as a voice message, cut, change the title and the cover. To cut, write the start and the end: `0:45 1:15`. You can also send the bot your own video, audio, voice message or circle, up to 20 MB, and use the same buttons. Everyone gets their own language, Russian or English, taken from their Telegram; `/language` changes it. Watermarked copies are never picked. A download can be cancelled with a button. When a new butterflyNET is out, the owner gets one message on how to update; an update touches only what changed.
 
 License: MIT.
 

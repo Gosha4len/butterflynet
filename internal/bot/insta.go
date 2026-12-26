@@ -238,7 +238,7 @@ func hasPhoto(ms []igMedia) bool {
 }
 
 // instaProbe: несколько частей - сначала «что» (все или номер), потом общий вопрос «как отправить».
-func instaProbe(link string, media []igMedia, owner string, max int) *Probe {
+func instaProbe(ctx context.Context, link string, media []igMedia, owner string, max int) *Probe {
 	if len(media) > max {
 		media = media[:max]
 	}
@@ -248,16 +248,16 @@ func instaProbe(link string, media []igMedia, owner string, max int) *Probe {
 	}
 	pr := &Probe{URL: link, Title: title, Insta: media}
 	if len(media) == 1 {
-		label := T("🖼 Картинка", "🖼 Picture")
+		label := T(ctx, "🖼 Картинка", "🖼 Picture")
 		if media[0].Video {
-			label = T("🎬 Видео", "🎬 Video")
+			label = T(ctx, "🎬 Видео", "🎬 Video")
 		}
 		pr.Choices = []Choice{{Label: label, Mode: "insta", Fmt: "all"}}
 		return pr
 	}
 	pr.Confirm, pr.Cols = true, 5
-	pr.Ask = T("Что скачать?", "What to download?")
-	pr.Choices = []Choice{{Label: fmt.Sprintf(T("📥 Все (%d)", "📥 All (%d)"), len(media)), Mode: "insta", Fmt: "all"}}
+	pr.Ask = T(ctx, "Что скачать?", "What to download?")
+	pr.Choices = []Choice{{Label: fmt.Sprintf(T(ctx, "📥 Все (%d)", "📥 All (%d)"), len(media)), Mode: "insta", Fmt: "all"}}
 	for i, m := range media {
 		icon := "🖼"
 		if m.Video {
@@ -298,12 +298,12 @@ func instaDownload(ctx context.Context, pr *Probe, ch Choice, dir string, progre
 		}
 		path := filepath.Join(dir, fmt.Sprintf("%s_%02d.%s", name, first+i+1, ext))
 		if err := saveURL(ctx, m.URL, path); err != nil {
-			return nil, &Failed{T("Инста не отдала файл, попробуй ещё раз.", "Instagram did not give the file, try again.")}
+			return nil, &Failed{T(ctx, "Инста не отдала файл, попробуй ещё раз.", "Instagram did not give the file, try again.")}
 		}
 		items = append(items, Item{Path: path, Kind: kind, Title: pr.Title, Width: m.Width, Height: m.Height})
 	}
 	if len(items) == 0 {
-		return nil, &Failed{T("Скачалось пусто: возможно, сайт отдал только превью.", "Nothing was downloaded: the site may have given only a preview.")}
+		return nil, &Failed{T(ctx, "Скачалось пусто: возможно, сайт отдал только превью.", "Nothing was downloaded: the site may have given only a preview.")}
 	}
 	return items, nil
 }

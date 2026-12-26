@@ -125,12 +125,12 @@ func (b *Bot) pendingRelease() string {
 	return ""
 }
 
-func releaseText(tag string) string {
-	cmd, where := installSh, T("в терминале", "in the terminal")
+func releaseText(ctx context.Context, tag string) string {
+	cmd, where := installSh, T(ctx, "в терминале", "in the terminal")
 	if runtime.GOOS == "windows" {
-		cmd, where = installPs, T("в PowerShell от имени администратора", "in PowerShell as administrator")
+		cmd, where = installPs, T(ctx, "в PowerShell от имени администратора", "in PowerShell as administrator")
 	}
-	return fmt.Sprintf(T(
+	return fmt.Sprintf(T(ctx,
 		"🦋 Вышла новая версия butterflyNET <b>%s</b> (у тебя %s).\n\n"+
 			"Чтобы обновить, на компьютере с ботом запусти %s:\n<code>%s</code>\n"+
 			"и выбери «Обновить». Токен, люди и настройки останутся.",
@@ -150,10 +150,10 @@ func (b *Bot) noticeRelease(ctx context.Context, chat int64) {
 		return
 	}
 	kb := &Keyboard{Rows: [][]Button{{
-		btn(T("👌 Понятно", "👌 Got it"), "rel:"+tag),
-		{Text: T("📄 Что нового", "📄 What's new"), URL: releasePage},
+		btn(T(ctx, "👌 Понятно", "👌 Got it"), "rel:"+tag),
+		{Text: T(ctx, "📄 Что нового", "📄 What's new"), URL: releasePage},
 	}}}
-	b.tg.Send(ctx, chat, releaseText(tag), 0, kb)
+	b.tg.Send(ctx, chat, releaseText(ctx, tag), 0, kb)
 }
 
 // releaseButton: «Понятно» - больше не напоминать про эту версию.
@@ -166,6 +166,6 @@ func (b *Bot) releaseButton(ctx context.Context, cq *CallbackQuery, tag string) 
 	b.rel.Seen = tag
 	b.saveRelease()
 	b.rmu.Unlock()
-	b.tg.Answer(ctx, cq.ID, fmt.Sprintf(T("Больше не напомню про %s", "I will not remind about %s again"), tag), false)
-	b.tg.Edit(ctx, cq.Message.Chat.ID, cq.Message.MessageID, releaseText(tag), nil)
+	b.tg.Answer(ctx, cq.ID, fmt.Sprintf(T(ctx, "Больше не напомню про %s", "I will not remind about %s again"), tag), false)
+	b.tg.Edit(ctx, cq.Message.Chat.ID, cq.Message.MessageID, releaseText(ctx, tag), nil)
 }

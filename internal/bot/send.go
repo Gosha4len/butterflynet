@@ -22,7 +22,7 @@ func (b *Bot) sendItems(ctx context.Context, chat int64, items []Item) ([]string
 	var ok []Item
 	for _, it := range items {
 		if sz := fileSize(it.Path); sz > b.cfg.Limit {
-			skipped = append(skipped, fmt.Sprintf(T("%s: %.0f МБ, а Telegram пускает до %d МБ. Выбери качество ниже.", "%s: %.0f MB, but Telegram allows up to %d MB. Pick a lower quality."),
+			skipped = append(skipped, fmt.Sprintf(T(ctx, "%s: %.0f МБ, а Telegram пускает до %d МБ. Выбери качество ниже.", "%s: %.0f MB, but Telegram allows up to %d MB. Pick a lower quality."),
 				truncRunes(filepath.Base(it.Path), 60), float64(sz)/1e6, b.cfg.Limit>>20))
 		} else {
 			ok = append(ok, it)
@@ -40,7 +40,7 @@ func (b *Bot) sendItems(ctx context.Context, chat int64, items []Item) ([]string
 		for i := 0; i < len(visual); i += 10 {
 			if err := b.sendGroup(ctx, chat, visual[i:min(i+10, len(visual))]); err != nil {
 				if isTooLarge(err) {
-					skipped = append(skipped, T("Альбом не влез в лимит Telegram.", "The album does not fit the Telegram limit."))
+					skipped = append(skipped, T(ctx, "Альбом не влез в лимит Telegram.", "The album does not fit the Telegram limit."))
 					continue
 				}
 				return skipped, err
@@ -61,7 +61,7 @@ func (b *Bot) sendItems(ctx context.Context, chat int64, items []Item) ([]string
 		for i := 0; i < len(docs); i += 10 {
 			if err := b.sendGroup(ctx, chat, docs[i:min(i+10, len(docs))]); err != nil {
 				if isTooLarge(err) {
-					skipped = append(skipped, T("Альбом не влез в лимит Telegram.", "The album does not fit the Telegram limit."))
+					skipped = append(skipped, T(ctx, "Альбом не влез в лимит Telegram.", "The album does not fit the Telegram limit."))
 					continue
 				}
 				return skipped, err
@@ -72,7 +72,7 @@ func (b *Bot) sendItems(ctx context.Context, chat int64, items []Item) ([]string
 	for _, it := range rest {
 		if err := b.sendOne(ctx, chat, it); err != nil {
 			if isTooLarge(err) {
-				skipped = append(skipped, truncRunes(filepath.Base(it.Path), 60)+T(": Telegram не принял, слишком большой.", ": Telegram refused it, too large."))
+				skipped = append(skipped, truncRunes(filepath.Base(it.Path), 60)+T(ctx, ": Telegram не принял, слишком большой.", ": Telegram refused it, too large."))
 				continue
 			}
 			return skipped, err
@@ -129,7 +129,7 @@ func (b *Bot) sendOne(ctx context.Context, chat int64, it Item) error {
 		files = append(files, FilePart{"document", it.Path})
 		thumb()
 	}
-	if kb := convertKB(it); kb != nil && method != "sendDocument" {
+	if kb := convertKB(ctx, it); kb != nil && method != "sendDocument" {
 		if kj, err := json.Marshal(kb); err == nil {
 			f["reply_markup"] = string(kj)
 		}

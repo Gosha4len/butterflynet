@@ -62,19 +62,19 @@ func TestOnlyAboveCap(t *testing.T) {
 
 func TestMakeProbe(t *testing.T) {
 	audio := &ytInfo{Title: "трек", Formats: []ytFormat{{FormatID: "a", VCodec: "none", ACodec: "opus"}}}
-	if p := makeProbe("u", audio, 1080); len(p.Choices) != 2 || p.Choices[0].Mode != "mp3" || p.Choices[1].Mode != "orig" {
+	if p := makeProbe(context.Background(), "u", audio, 1080); len(p.Choices) != 2 || p.Choices[0].Mode != "mp3" || p.Choices[1].Mode != "orig" {
 		t.Errorf("звук: %+v", p.Choices)
 	}
 	img := &ytInfo{Title: "пин", Ext: "jpg"}
-	if p := makeProbe("u", img, 1080); len(p.Choices) != 1 || p.Choices[0].Mode != "best" {
+	if p := makeProbe(context.Background(), "u", img, 1080); len(p.Choices) != 1 || p.Choices[0].Mode != "best" {
 		t.Errorf("картинка: %+v", p.Choices)
 	}
 	car := &ytInfo{Type: "playlist", Entries: []*ytInfo{{ID: "1"}, nil, {ID: "2"}, {ID: "3"}}}
-	if p := makeProbe("u", car, 1080); len(p.Choices) != 1 || p.Choices[0].Label != "📥 Всё (3)" {
+	if p := makeProbe(context.Background(), "u", car, 1080); len(p.Choices) != 1 || p.Choices[0].Label != "📥 Всё (3)" {
 		t.Errorf("карусель: %+v", p.Choices)
 	}
 	one := &ytInfo{Type: "playlist", Entries: []*ytInfo{{Formats: []ytFormat{{FormatID: "v", Width: 720, Height: 1280, VCodec: "avc1"}}}}}
-	if p := makeProbe("u", one, 1080); p.Choices[0].Label != "🎬 720p" || p.Choices[len(p.Choices)-1].Mode != "mp3" {
+	if p := makeProbe(context.Background(), "u", one, 1080); p.Choices[0].Label != "🎬 720p" || p.Choices[len(p.Choices)-1].Mode != "mp3" {
 		t.Errorf("карусель из одного видео: %+v", p.Choices)
 	}
 }
@@ -102,23 +102,23 @@ func TestReason(t *testing.T) {
 		"": "неизвестная ошибка",
 	}
 	for in, want := range cases {
-		if got := reason(in); !strings.Contains(got, want) {
+		if got := reason(context.Background(), in); !strings.Contains(got, want) {
 			t.Errorf("%q → %q, ждали «%s»", in, got, want)
 		}
 	}
 }
 
 func TestProgressText(t *testing.T) {
-	if got := progressText("5000000|10000000|NA|2500000"); got != "50% из 10 МБ · 2.5 МБ/с" {
+	if got := progressText(context.Background(), "5000000|10000000|NA|2500000"); got != "50% из 10 МБ · 2.5 МБ/с" {
 		t.Errorf("%q", got)
 	}
-	if got := progressText("100|NA|200|NA"); got != "50% из 0 МБ" {
+	if got := progressText(context.Background(), "100|NA|200|NA"); got != "50% из 0 МБ" {
 		t.Errorf("оценка размера: %q", got)
 	}
-	if got := progressText("200|200|NA|NA"); got != "собираю файл…" {
+	if got := progressText(context.Background(), "200|200|NA|NA"); got != "собираю файл…" {
 		t.Errorf("конец: %q", got)
 	}
-	if progressText("мусор") != "" {
+	if progressText(context.Background(), "мусор") != "" {
 		t.Error("мусор должен давать пусто")
 	}
 }
@@ -204,7 +204,7 @@ func TestCollect(t *testing.T) {
 	write("Клип [abc].jpg", "обложка") // обложка видео - не отдельная картинка
 	write("Пин [p1].jpg", "картинка")
 	write(infoFile, `{"id":"abc","title":"Клип","uploader":"Автор","duration":12.7,"width":1080,"height":1920}`+"\n")
-	items, err := collect(dir, "/nonexistent/ffmpeg")
+	items, err := collect(context.Background(), dir, "/nonexistent/ffmpeg")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestCollect(t *testing.T) {
 }
 
 func TestKeyboard(t *testing.T) {
-	kb := keyboard("ab12", &Probe{Choices: []Choice{{Label: "1"}, {Label: "2"}, {Label: "3"}}})
+	kb := keyboard(context.Background(), "ab12", &Probe{Choices: []Choice{{Label: "1"}, {Label: "2"}, {Label: "3"}}})
 	if len(kb.Rows) != 3 || len(kb.Rows[0]) != 2 || len(kb.Rows[1]) != 1 || kb.Rows[2][0].Data != "x:ab12" {
 		t.Errorf("%+v", kb.Rows)
 	}
@@ -251,11 +251,11 @@ func TestAttempts(t *testing.T) {
 
 func TestProgressNeverGoesBack(t *testing.T) {
 	pt := &progTrack{}
-	pt.text("930|1000|NA|NA")
-	if got := pt.text("930|NA|1050|NA"); !strings.HasPrefix(got, "93%") { // оценка размера выросла
+	pt.text(context.Background(), "930|1000|NA|NA")
+	if got := pt.text(context.Background(), "930|NA|1050|NA"); !strings.HasPrefix(got, "93%") { // оценка размера выросла
 		t.Fatalf("went back: %q", got)
 	}
-	if got := pt.text("50|500|NA|NA"); !strings.HasPrefix(got, "часть 2 · 10%") { // начался звук
+	if got := pt.text(context.Background(), "50|500|NA|NA"); !strings.HasPrefix(got, "часть 2 · 10%") { // начался звук
 		t.Fatalf("second file: %q", got)
 	}
 }
@@ -274,12 +274,12 @@ func TestStopJob(t *testing.T) {
 
 func TestSearchKeyboard(t *testing.T) {
 	pr := &Probe{OneCol: true, Choices: []Choice{{Label: "▶️ a"}, {Label: "▶️ b"}, {Label: "▶️ c"}}}
-	kb := keyboard("id", pr)
+	kb := keyboard(context.Background(), "id", pr)
 	if len(kb.Rows) != 4 || len(kb.Rows[0]) != 1 || len(kb.Rows[2]) != 1 { // 3 варианта + «Отмена»
 		t.Fatalf("%+v", kb.Rows)
 	}
 	pr = &Probe{Cols: 1, Choices: []Choice{{Label: "🎵 song"}, {Label: "▶️ a"}, {Label: "▶️ b"}}}
-	if kb := keyboard("id", pr); len(kb.Rows) != 4 {
+	if kb := keyboard(context.Background(), "id", pr); len(kb.Rows) != 4 {
 		t.Fatalf("%+v", kb.Rows)
 	}
 	if clock(194.07) != " · 3:14" || clock(0) != "" || clock(3725) != " · 1:02:05" {
@@ -292,7 +292,7 @@ func TestSearchPaging(t *testing.T) {
 	first.Search = &pages{list: []*Probe{first}}
 	rows := func(pr *Probe) []string {
 		var out []string
-		for _, r := range keyboard("id", pr).Rows {
+		for _, r := range keyboard(context.Background(), "id", pr).Rows {
 			for _, b := range r {
 				out = append(out, b.Text+"|"+b.Data+"|"+b.URL)
 			}

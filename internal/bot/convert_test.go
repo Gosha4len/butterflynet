@@ -32,22 +32,22 @@ func TestConvertKB(t *testing.T) {
 		it   Item
 		want string
 	}{
-		{Item{Kind: "audio", Path: "a.mp3"}, "cv:v"},
-		{Item{Kind: "audio", Path: "a.m4a"}, "cv:v cv:m"},
-		{Item{Kind: "video", Duration: 30}, "cv:m cv:c"},
-		{Item{Kind: "video", Duration: 600}, "cv:m cv:c"},
+		{Item{Kind: "audio", Path: "a.mp3"}, "cv:v cv:t cv:e"},
+		{Item{Kind: "audio", Path: "a.m4a"}, "cv:v cv:t cv:e cv:m"},
+		{Item{Kind: "video", Duration: 30}, "cv:m cv:t cv:c cv:g"},
+		{Item{Kind: "video", Duration: 600}, "cv:m cv:t cv:c cv:g"},
 		{Item{Kind: "photo"}, ""},
 		{Item{Kind: "file"}, ""},
 	} {
-		if got := datas(convertKB(c.it)); got != c.want {
+		if got := datas(convertKB(context.Background(), c.it)); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.it, got, c.want)
 		}
 	}
-	kb := convertRows("video", 30, false)
-	if got := datas(dropButton(kb, "cv:m")); got != "cv:c" {
+	kb := convertRows(context.Background(), "video", 30, false)
+	if got := datas(dropButton(kb, "cv:m")); got != "cv:t cv:c cv:g" {
 		t.Errorf("drop: %q", got)
 	}
-	if dropButton(convertRows("voice", 3, false), "cv:m") != nil {
+	if dropButton(convertRows(context.Background(), "voice", 3, false), "cv:m") != nil {
 		t.Error("empty keyboard must be nil")
 	}
 }
@@ -84,6 +84,7 @@ func TestMP3Rate(t *testing.T) {
 
 // Полный путь: человек прислал видео, нажал «Достать звук», получил MP3.
 func TestConvertButtonFlow(t *testing.T) {
+	t.Parallel()
 	ff, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		t.Skip("no ffmpeg")
@@ -128,7 +129,7 @@ func TestConvertButtonFlow(t *testing.T) {
 	press := func(id string) string {
 		calls = nil
 		b.convertButton(context.Background(), &CallbackQuery{ID: "1", Message: &Message{MessageID: 7,
-			Markup:  convertRows("video", 2, false),
+			Markup:  convertRows(context.Background(), "video", 2, false),
 			ReplyTo: &Message{Video: &TGFile{FileID: id, FileName: "Мой ролик.mp4", Duration: 2}}}}, "m")
 		return strings.Join(calls, "\n")
 	}
@@ -139,7 +140,7 @@ func TestConvertButtonFlow(t *testing.T) {
 	if got = press("quiet"); strings.Contains(got, "sendAudio") || !strings.Contains(got, "sendMessage") {
 		t.Fatalf("silent video: %.600q", got)
 	}
-	if b.ffmpeg(context.Background(), mp3Args(filepath.Join(dir, "b.mp4"), filepath.Join(dir, "q.mp3"), 128)) != errNoSound {
+	if b.ffmpeg(context.Background(), trackArgs(filepath.Join(dir, "b.mp4"), "", filepath.Join(dir, "q.mp3"), 0, 0, 128, false, "t", "")) != errNoSound {
 		t.Fatal("silent video must give errNoSound")
 	}
 	// плейлист под видом видео: ffmpeg не должен идти по его ссылкам
@@ -153,7 +154,7 @@ func TestConvertButtonFlow(t *testing.T) {
 		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		err := b.ffmpeg(context.Background(), mp3Args(p, p+".mp3", 128))
+		err := b.ffmpeg(context.Background(), trackArgs(p, "", p+".mp3", 0, 0, 128, false, "t", ""))
 		if err == nil {
 			t.Fatalf("%s playlist was opened", name)
 		}
@@ -163,6 +164,7 @@ func TestConvertButtonFlow(t *testing.T) {
 
 // Настоящий ffmpeg, если он есть: голосовое выходит Opus, кружок квадратный и не длиннее минуты.
 func TestConvertFFmpeg(t *testing.T) {
+	t.Parallel()
 	ff, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		t.Skip("no ffmpeg")

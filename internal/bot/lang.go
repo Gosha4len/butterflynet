@@ -1,13 +1,18 @@
 package bot
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"strings"
 	"sync/atomic"
 )
 
-// The bot speaks one language at a time (the owner picks it in /settings).
+// Язык у каждого человека свой и едет вместе с сообщением в ctx (withLang в handle).
+// langEN - язык хозяина: для всего, что бот делает сам, без сообщения.
 var langEN atomic.Bool
+
+type langKey struct{}
 
 func SetLang(l string) { langEN.Store(l == "en") }
 
@@ -18,12 +23,40 @@ func Lang() string {
 	return "ru"
 }
 
-// T picks the text for the current language.
-func T(ru, en string) string {
-	if langEN.Load() {
+func withLang(ctx context.Context, l string) context.Context {
+	return context.WithValue(ctx, langKey{}, l)
+}
+
+func langOf(ctx context.Context) string {
+	if l, ok := ctx.Value(langKey{}).(string); ok {
+		return l
+	}
+	return Lang()
+}
+
+// T picks the text for the person this ctx belongs to.
+func T(ctx context.Context, ru, en string) string {
+	if langOf(ctx) == "en" {
 		return en
 	}
 	return ru
+}
+
+// ruCodes: языки Telegram, при которых русский понятнее английского.
+var ruCodes = []string{"ru", "be", "kk", "ky", "uz", "tg"}
+
+// guessLang: язык по настройке Telegram у человека; пусто, если Telegram её не сказал.
+func guessLang(code string) string {
+	code, _, _ = strings.Cut(strings.ToLower(code), "-")
+	if code == "" {
+		return ""
+	}
+	for _, c := range ruCodes {
+		if c == code {
+			return "ru"
+		}
+	}
+	return "en"
 }
 
 func randHex(n int) string {

@@ -41,14 +41,14 @@ func needsHow(c Choice) bool {
 }
 
 // howProbe - второй вопрос: как отправить выбранное.
-func howProbe(pr *Probe, c Choice) *Probe {
+func howProbe(ctx context.Context, pr *Probe, c Choice) *Probe {
 	media, file := c, c
 	media.How, file.How, file.AsFile = true, true, true
-	media.Label = T("🖼 Обычно, со сжатием", "🖼 As usual, compressed")
-	file.Label = T("📎 Файлом, оригинал", "📎 As a file, original")
+	media.Label = T(ctx, "🖼 Обычно, со сжатием", "🖼 As usual, compressed")
+	file.Label = T(ctx, "📎 Файлом, оригинал", "📎 As a file, original")
 	np := *pr
 	np.Confirm, np.Cols = true, 0
-	np.Ask = T("Как отправить?", "How to send it?")
+	np.Ask = T(ctx, "Как отправить?", "How to send it?")
 	np.Choices = []Choice{media, file}
 	return &np
 }
@@ -225,40 +225,40 @@ func videoChoices(formats []ytFormat, maxP int) []Choice {
 }
 
 // reason переводит хвост ошибки yt-dlp в понятную фразу.
-func reason(stderr string) string {
+func reason(ctx context.Context, stderr string) string {
 	low := strings.ToLower(stderr)
 	switch {
 	case strings.Contains(low, "yandexmusic") && (strings.Contains(low, "451") || strings.Contains(low, "country") || strings.Contains(low, "region") || strings.Contains(low, "geo")):
-		return T("Яндекс Музыка не работает из страны, где стоит этот компьютер. Она открывается только в России и некоторых странах СНГ.",
+		return T(ctx, "Яндекс Музыка не работает из страны, где стоит этот компьютер. Она открывается только в России и некоторых странах СНГ.",
 			"Yandex Music does not work from the country this computer is in. It opens only in Russia and some CIS countries.")
 	case strings.Contains(low, "geo restrict"), strings.Contains(low, "not available in your country"), strings.Contains(low, "from your location"):
-		return T("Сайт не отдаёт это в страну, где стоит этот компьютер.", "The site does not serve this to the country this computer is in.")
+		return T(ctx, "Сайт не отдаёт это в страну, где стоит этот компьютер.", "The site does not serve this to the country this computer is in.")
 	case strings.Contains(low, "unsupported url"):
-		return T("Этот сайт или тип ссылки не поддерживается.", "This site or link type is not supported.")
+		return T(ctx, "Этот сайт или тип ссылки не поддерживается.", "This site or link type is not supported.")
 	case strings.Contains(low, "[instagram]") && strings.Contains(low, "no video formats"):
-		return T("Инста сейчас не отдала этот пост. Попробуй ещё раз через минуту.",
+		return T(ctx, "Инста сейчас не отдала этот пост. Попробуй ещё раз через минуту.",
 			"Instagram did not give this post right now. Try again in a minute.")
 	case strings.Contains(low, "follow this account"), strings.Contains(low, "registered users"),
 		strings.Contains(low, "private account"):
-		return T("Этот аккаунт закрыт, к сожалению, мы не можем это скачать.",
+		return T(ctx, "Этот аккаунт закрыт, к сожалению, мы не можем это скачать.",
 			"This account is private, sorry, we cannot download it.")
 	case strings.Contains(low, "confirm your age"), strings.Contains(low, "age-restricted"),
 		strings.Contains(low, "inappropriate for some users"):
-		return T("Видео с ограничением по возрасту: сайт отдаёт его только тем, кто вошёл в аккаунт. Бот в аккаунты не входит.",
+		return T(ctx, "Видео с ограничением по возрасту: сайт отдаёт его только тем, кто вошёл в аккаунт. Бот в аккаунты не входит.",
 			"This video is age-restricted: the site gives it only to signed-in users. The bot does not sign in.")
 	case strings.Contains(low, "login"), strings.Contains(low, "rate-limit"),
 		strings.Contains(low, "rate limit"), strings.Contains(low, "sign in"):
-		return T("Сайт просит войти в аккаунт (Instagram так иногда делает). Попробуй позже ещё раз.", "The site asks to log in (Instagram does this sometimes). Try again later.")
+		return T(ctx, "Сайт просит войти в аккаунт (Instagram так иногда делает). Попробуй позже ещё раз.", "The site asks to log in (Instagram does this sometimes). Try again later.")
 	case strings.Contains(low, "private"):
-		return T("Это закрытый аккаунт или видео.", "This account or video is private.")
+		return T(ctx, "Это закрытый аккаунт или видео.", "This account or video is private.")
 	case strings.Contains(low, "not available"), strings.Contains(low, "removed"), strings.Contains(low, "404"):
-		return T("Материал недоступен или удалён.", "Not available or removed.")
+		return T(ctx, "Материал недоступен или удалён.", "Not available or removed.")
 	}
 	lines := strings.Split(strings.TrimSpace(stderr), "\n")
 	last := strings.TrimSpace(lines[len(lines)-1])
 	last = strings.TrimPrefix(last, "ERROR: ")
 	if last == "" {
-		last = T("неизвестная ошибка", "unknown error")
+		last = T(ctx, "неизвестная ошибка", "unknown error")
 	}
 	if r := []rune(last); len(r) > 300 {
 		last = string(r[:300])
@@ -343,7 +343,7 @@ func (b *Bot) probe(ctx context.Context, link string) (*Probe, error) {
 		if err != nil {
 			log.Printf("instagram %s: %v", code, err)
 		} else if hasPhoto(insta) {
-			return instaProbe(link, insta, owner, b.cfg.MaxItems), nil
+			return instaProbe(ctx, link, insta, owner, b.cfg.MaxItems), nil
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -361,7 +361,7 @@ func (b *Bot) probe(ctx context.Context, link string) (*Probe, error) {
 		cmd.Stdout, cmd.Stderr = &out, errT
 		if err := cmd.Run(); err != nil {
 			if ctx.Err() != nil {
-				return nil, &Failed{T("Сайт долго не отвечает, попробуй ещё раз.", "The site is too slow to answer, try again.")}
+				return nil, &Failed{T(ctx, "Сайт долго не отвечает, попробуй ещё раз.", "The site is too slow to answer, try again.")}
 			}
 			lastErr = string(errT.buf)
 			continue
@@ -370,15 +370,15 @@ func (b *Bot) probe(ctx context.Context, link string) (*Probe, error) {
 		if err := json.Unmarshal(out.Bytes(), &info); err != nil {
 			return nil, fmt.Errorf("yt-dlp answer: %w", err)
 		}
-		return makeProbe(link, &info, b.cfg.MaxP), nil
+		return makeProbe(ctx, link, &info, b.cfg.MaxP), nil
 	}
 	if len(insta) > 0 { // yt-dlp упёрся (Инста часто просит войти), видео есть на странице поста
-		return instaProbe(link, insta, owner, b.cfg.MaxItems), nil
+		return instaProbe(ctx, link, insta, owner, b.cfg.MaxItems), nil
 	}
-	return nil, &Failed{reason(lastErr)}
+	return nil, &Failed{reason(ctx, lastErr)}
 }
 
-func makeProbe(link string, info *ytInfo, maxP int) *Probe {
+func makeProbe(ctx context.Context, link string, info *ytInfo, maxP int) *Probe {
 	var entries []*ytInfo
 	for _, e := range info.Entries {
 		if e != nil {
@@ -391,9 +391,9 @@ func makeProbe(link string, info *ytInfo, maxP int) *Probe {
 		} else {
 			title := info.Title
 			if title == "" {
-				title = T("Подборка", "Collection")
+				title = T(ctx, "Подборка", "Collection")
 			}
-			return &Probe{URL: link, Title: title, Choices: []Choice{{Label: fmt.Sprintf(T("📥 Всё (%d)", "📥 All (%d)"), len(entries)), Mode: "best"}}}
+			return &Probe{URL: link, Title: title, Choices: []Choice{{Label: fmt.Sprintf(T(ctx, "📥 Всё (%d)", "📥 All (%d)"), len(entries)), Mode: "best"}}}
 		}
 	}
 	formats := info.Formats
@@ -404,11 +404,11 @@ func makeProbe(link string, info *ytInfo, maxP int) *Probe {
 		return &Probe{URL: link, Title: info.Title, Choices: append(v, Choice{Label: "🎵 MP3 320", Mode: "mp3"})}
 	}
 	if imageExt[strings.ToLower(info.Ext)] {
-		return &Probe{URL: link, Title: info.Title, Choices: []Choice{{Label: T("🖼 Картинка", "🖼 Picture"), Mode: "best"}}}
+		return &Probe{URL: link, Title: info.Title, Choices: []Choice{{Label: T(ctx, "🖼 Картинка", "🖼 Picture"), Mode: "best"}}}
 	}
 	return &Probe{URL: link, Title: info.Title, Choices: []Choice{
 		{Label: "🎵 MP3 320", Mode: "mp3"},
-		{Label: T("🎧 Оригинал без пережатия", "🎧 Original, no re-encoding"), Mode: "orig"},
+		{Label: T(ctx, "🎧 Оригинал без пережатия", "🎧 Original, no re-encoding"), Mode: "orig"},
 	}}
 }
 
@@ -470,17 +470,17 @@ func (b *Bot) download(ctx context.Context, pr *Probe, ch Choice, dir string, pr
 		run = append(run, "--", pr.URL)
 		errText, err := b.runYtDlp(ctx, run, progress)
 		if err == nil {
-			return collect(dir, b.cfg.FFmpeg)
+			return collect(ctx, dir, b.cfg.FFmpeg)
 		}
 		if ctx.Err() != nil {
-			return nil, &Failed{T("Скачивание шло больше 30 минут, остановил.", "The download took over 30 minutes, stopped it.")}
+			return nil, &Failed{T(ctx, "Скачивание шло больше 30 минут, остановил.", "The download took over 30 minutes, stopped it.")}
 		}
 		lastErr = errText
 		if i < len(tries)-1 { // недокачанное - в мусор, пробуем следующий вариант
 			clearDir(dir)
 		}
 	}
-	return nil, &Failed{reason(lastErr)}
+	return nil, &Failed{reason(ctx, lastErr)}
 }
 
 func (b *Bot) runYtDlp(ctx context.Context, args []string, progress func(string)) (string, error) {
@@ -498,7 +498,7 @@ func (b *Bot) runYtDlp(ctx context.Context, args []string, progress func(string)
 	pt := &progTrack{}
 	for sc.Scan() {
 		if s, ok := strings.CutPrefix(sc.Text(), "@@"); ok {
-			if t := pt.text(s); t != "" {
+			if t := pt.text(ctx, s); t != "" {
 				progress(t)
 			}
 		}
@@ -526,7 +526,7 @@ type progTrack struct {
 	maxTotal float64
 }
 
-func (pt *progTrack) text(s string) string {
+func (pt *progTrack) text(ctx context.Context, s string) string {
 	p := strings.Split(s, "|")
 	if len(p) != 4 {
 		return ""
@@ -545,11 +545,11 @@ func (pt *progTrack) text(s string) string {
 	pt.lastDone = done
 	var parts []string
 	if pt.part > 1 {
-		parts = append(parts, fmt.Sprintf(T("часть %d", "part %d"), pt.part))
+		parts = append(parts, fmt.Sprintf(T(ctx, "часть %d", "part %d"), pt.part))
 	}
 	if total > 0 {
 		if done >= total {
-			return T("собираю файл…", "putting the file together…")
+			return T(ctx, "собираю файл…", "putting the file together…")
 		}
 		pct := done * 100 / total
 		if pct < pt.lastPct {
@@ -557,16 +557,16 @@ func (pt *progTrack) text(s string) string {
 		}
 		pt.lastPct = pct
 		pt.maxTotal = max(pt.maxTotal, total)
-		parts = append(parts, fmt.Sprintf(T("%.0f%% из %.0f МБ", "%.0f%% of %.0f MB"), pct, pt.maxTotal/1e6))
+		parts = append(parts, fmt.Sprintf(T(ctx, "%.0f%% из %.0f МБ", "%.0f%% of %.0f MB"), pct, pt.maxTotal/1e6))
 	}
 	if speed > 0 {
-		parts = append(parts, fmt.Sprintf(T("%.1f МБ/с", "%.1f MB/s"), speed/1e6))
+		parts = append(parts, fmt.Sprintf(T(ctx, "%.1f МБ/с", "%.1f MB/s"), speed/1e6))
 	}
 	return strings.Join(parts, " · ")
 }
 
 // progressText - один кусок хода без памяти (для тестов и одиночных строк).
-func progressText(s string) string { return (&progTrack{}).text(s) }
+func progressText(ctx context.Context, s string) string { return (&progTrack{}).text(ctx, s) }
 
 func clearDir(dir string) {
 	ents, _ := os.ReadDir(dir)
@@ -577,7 +577,7 @@ func clearDir(dir string) {
 
 func extOf(p string) string { return strings.ToLower(strings.TrimPrefix(filepath.Ext(p), ".")) }
 
-func collect(dir, ffmpeg string) ([]Item, error) {
+func collect(ctx context.Context, dir, ffmpeg string) ([]Item, error) {
 	byID := map[string]*ytInfo{}
 	if data, err := os.ReadFile(filepath.Join(dir, infoFile)); err == nil {
 		for _, line := range bytes.Split(data, []byte("\n")) {
@@ -636,7 +636,7 @@ func collect(dir, ffmpeg string) ([]Item, error) {
 		items = append(items, it)
 	}
 	if len(items) == 0 {
-		return nil, &Failed{T("Скачалось пусто: возможно, сайт отдал только превью.", "Nothing was downloaded: the site may have given only a preview.")}
+		return nil, &Failed{T(ctx, "Скачалось пусто: возможно, сайт отдал только превью.", "Nothing was downloaded: the site may have given only a preview.")}
 	}
 	return items, nil
 }

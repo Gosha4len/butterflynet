@@ -106,7 +106,7 @@ func spotifyRef(ctx context.Context, link string) (string, string, error) {
 		req.Header.Set("User-Agent", spotifyUA)
 		resp, err := spotClient.Do(req)
 		if err != nil {
-			return "", "", &Failed{T("Не получилось раскрыть короткую ссылку Spotify.", "Could not open the short Spotify link.")}
+			return "", "", &Failed{T(ctx, "Не получилось раскрыть короткую ссылку Spotify.", "Could not open the short Spotify link.")}
 		}
 		resp.Body.Close()
 		u = resp.Request.URL
@@ -120,7 +120,7 @@ func spotifyRef(ctx context.Context, link string) (string, string, error) {
 			}
 		}
 	}
-	return "", "", &Failed{T("Это ссылка Spotify не на трек, альбом или плейлист.", "This Spotify link is not a track, album or playlist.")}
+	return "", "", &Failed{T(ctx, "Это ссылка Spotify не на трек, альбом или плейлист.", "This Spotify link is not a track, album or playlist.")}
 }
 
 func spGet(ctx context.Context, link string, limit int64) ([]byte, error) {
@@ -209,7 +209,7 @@ func (b *Bot) probeSpotify(ctx context.Context, link string) (*Probe, error) {
 	}
 	e, err := fetchEmbed(ctx, kind, id)
 	if err != nil {
-		return nil, &Failed{T("Spotify не отдал данные по ссылке (", "Spotify gave no data for the link (") + err.Error() + ")."}
+		return nil, &Failed{T(ctx, "Spotify не отдал данные по ссылке (", "Spotify gave no data for the link (") + err.Error() + ")."}
 	}
 	choice := Choice{Label: "🎵 MP3 320", Mode: "spotify"}
 	if kind == "track" {
@@ -236,9 +236,9 @@ func (b *Bot) probeSpotify(ctx context.Context, link string) (*Probe, error) {
 		}
 	}
 	if len(tracks) == 0 {
-		return nil, &Failed{T("В этом альбоме или плейлисте не нашлось треков.", "No tracks in this album or playlist.")}
+		return nil, &Failed{T(ctx, "В этом альбоме или плейлисте не нашлось треков.", "No tracks in this album or playlist.")}
 	}
-	choice.Label = fmt.Sprintf(T("📥 Все треки (%d), MP3 320", "📥 All tracks (%d), MP3 320"), len(tracks))
+	choice.Label = fmt.Sprintf(T(ctx, "📥 Все треки (%d), MP3 320", "📥 All tracks (%d), MP3 320"), len(tracks))
 	title := e.name()
 	if e.Subtitle != "" {
 		title += " · " + e.Subtitle
@@ -539,7 +539,7 @@ func (b *Bot) spotifyJob(ctx context.Context, chat, status int64, pr *Probe, dir
 		if !single {
 			head = fmt.Sprintf("🎵 %d/%d: ", i+1, n)
 		}
-		b.tg.Edit(ctx, chat, status, head+escape(tracks[i].display())+T(" · качаю…", " · downloading…"), kb)
+		b.tg.Edit(ctx, chat, status, head+escape(tracks[i].display())+T(ctx, " · качаю…", " · downloading…"), kb)
 		r := <-results[i]
 		if r.err == nil {
 			r.err = b.sendOne(ctx, chat, *r.item)
@@ -611,12 +611,12 @@ func (b *Bot) spotifyPrepare(ctx context.Context, t *spTrack, dir string, progre
 	}
 	switch {
 	case !sure:
-		it.Caption = T("⚠️ Не уверен, что это тот трек. Нашёл: «", "⚠️ Not sure this is the right track. Found: «") + c.Title + "» (" + c.who() + ")"
+		it.Caption = T(ctx, "⚠️ Не уверен, что это тот трек. Нашёл: «", "⚠️ Not sure this is the right track. Found: «") + c.Title + "» (" + c.who() + ")"
 		if c.Site == "soundcloud" {
 			it.Caption += ", SoundCloud"
 		}
 	case c.Site == "soundcloud":
-		it.Caption = T("🎧 Взял с SoundCloud: на YouTube этого трека не нашлось.", "🎧 Taken from SoundCloud: this track is not on YouTube.")
+		it.Caption = T(ctx, "🎧 Взял с SoundCloud: на YouTube этого трека не нашлось.", "🎧 Taken from SoundCloud: this track is not on YouTube.")
 	}
 	if fileSize(it.Path) > b.cfg.Limit {
 		return nil, dir, &Failed{"too large"}

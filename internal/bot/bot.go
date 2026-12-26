@@ -58,6 +58,7 @@ type Bot struct {
 	sem     chan struct{}
 	mu      sync.Mutex
 	pending map[string]pending
+	edits   map[int64]*edit // чат, где ждём время, название или обложку
 
 	smu      sync.Mutex
 	settings *config.Settings
@@ -149,7 +150,7 @@ func Run(ctx context.Context, l config.Layout) error {
 		return err
 	}
 	b := &Bot{cfg: cfg, tg: NewTG(api, token), layout: l, sem: make(chan struct{}, cfg.MaxJobs),
-		pending: map[string]pending{}, settings: s, wait: map[int64]string{}, jobs: map[string]context.CancelFunc{}}
+		pending: map[string]pending{}, edits: map[int64]*edit{}, settings: s, wait: map[int64]string{}, jobs: map[string]context.CancelFunc{}}
 	b.setCommands(ctx)
 	b.loadRelease()
 	go b.autoUpdate(ctx)
@@ -207,27 +208,35 @@ func (b *Bot) handle(ctx context.Context, u Update) {
 	}()
 	switch {
 	case u.Message != nil && u.Message.From != nil && b.can(u.Message.From.ID):
-		b.handleMessage(ctx, u.Message)
+		b.handleMessage(withLang(ctx, b.langFor(u.Message.From)), u.Message)
 	case u.CallbackQuery != nil && b.can(u.CallbackQuery.From.ID):
-		b.handleCallback(ctx, u.CallbackQuery)
+		b.handleCallback(withLang(ctx, b.langFor(&u.CallbackQuery.From)), u.CallbackQuery)
 	}
 }
 
-func helpText() string {
-	return T("Кидай ссылку: YouTube, Instagram, TikTok, VK Видео, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify, Яндекс Музыка.\n"+
+func helpText(ctx context.Context) string {
+	return T(ctx, "Кидай ссылку: YouTube, Instagram, TikTok, VK Видео, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify, Яндекс Музыка.\n"+
 		"Сайта нет в списке? Всё равно кидай: я качаю через yt-dlp, а он знает больше тысячи сайтов.\n"+
 		"Я покажу кнопки качества, выбираешь, и я присылаю файл.\n\n"+
 		"Звук: MP3 320 или оригинал без пережатия (лучше источника не бывает).\n"+
 		"Музыка: ссылки Spotify, Apple Music, Deezer, Шазама, Яндекс Музыки. Нахожу этот трек на YouTube или SoundCloud и присылаю MP3 320 с обложкой.\n"+
 		"Можно просто написать название: Скриптонит - Положение.\n\n"+
-		"Свой файл: пришли видео, аудио, голосовое или кружок. Достану звук в MP3, сделаю голосовое или кружок.",
+		"Свой файл: пришли видео, аудио, голосовое или кружок. Достану звук в MP3, обрежу, сделаю голосовое, кружок или гифку, поменяю у трека название и обложку.\n\nЯзык: /language",
 		"Send a link: YouTube, Instagram, TikTok, VK Video, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify, Yandex Music.\n"+
 			"The site is not in the list? Send it anyway: I download through yt-dlp, and it knows over a thousand sites.\n"+
 			"I show quality buttons, you pick one, I send the file.\n\n"+
 			"Audio: MP3 320 or the original without re-encoding (nothing beats the source).\n"+
 			"Music: Spotify, Apple Music, Deezer, Shazam, Yandex Music links. I find the track on YouTube or SoundCloud and send an MP3 320 with the cover.\n"+
 			"Or just write the name: Imagine Dragons - Believer.\n\n"+
-			"Your own file: send a video, audio, voice message or circle. I can extract the sound to MP3, make a voice message or a circle.")
+			"Your own file: send a video, audio, voice message or circle. I can extract the sound to MP3, cut it, make a voice message, a circle or a GIF, change the title and cover of a track.\n\nLanguage: /language")
+}
+
+func (b *Bot) help(ctx context.Context, user int64) string {
+	h := helpText(ctx)
+	if b.isOwner(user) {
+		h += T(ctx, "\nНастройки бота: /settings", "\nBot settings: /settings")
+	}
+	return h
 }
 
 func (b *Bot) handleMessage(ctx context.Context, m *Message) {
@@ -241,16 +250,18 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 	}
 	switch {
 	case strings.HasPrefix(text, "/start"), strings.HasPrefix(text, "/help"):
-		help := helpText()
-		if b.isOwner(m.From.ID) {
-			help += T("\n\nНастройки бота: /settings", "\n\nBot settings: /settings")
-		}
-		b.tg.Send(ctx, m.Chat.ID, escape(help), 0, nil)
+		b.tg.Send(ctx, m.Chat.ID, escape(b.help(ctx, m.From.ID)), 0, langKB())
+		return
+	case strings.HasPrefix(text, "/language"):
+		b.tg.Send(ctx, m.Chat.ID, "🌐 Язык / Language", 0, langKB())
 		return
 	case strings.HasPrefix(text, "/settings"):
 		if b.isOwner(m.From.ID) {
 			b.showSettings(ctx, m.Chat.ID, 0)
 		}
+		return
+	}
+	if b.editInput(ctx, m) {
 		return
 	}
 	if f, kind := mediaOf(m); f != nil { // свой файл: подпись к нему за ссылку или поиск не считаем
@@ -262,23 +273,23 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 		// no link: a track name, like "Artist - Title"
 		t, ok := textQuery(text)
 		if !ok {
-			b.tg.Send(ctx, m.Chat.ID, T("Кинь ссылку, название трека, видео или аудио 🙂", "Send a link, a track name, a video or audio 🙂"), m.MessageID, nil)
+			b.tg.Send(ctx, m.Chat.ID, T(ctx, "Кинь ссылку, название трека, видео или аудио 🙂", "Send a link, a track name, a video or audio 🙂"), m.MessageID, nil)
 			return
 		}
-		status, err := b.tg.Send(ctx, m.Chat.ID, T("🔍 Ищу…", "🔍 Searching…"), m.MessageID, nil)
+		status, err := b.tg.Send(ctx, m.Chat.ID, T(ctx, "🔍 Ищу…", "🔍 Searching…"), m.MessageID, nil)
 		if err != nil {
 			return
 		}
 		pr := b.textProbe(ctx, text, t)
 		if pr == nil { // на YouTube пусто: может, найдётся в ТикТоке
-			tk := &Keyboard{Rows: [][]Button{{{Text: T("🔎 Искать в TikTok", "🔎 Search TikTok"), URL: tiktokSearch(text)}}}}
-			b.tg.Edit(ctx, m.Chat.ID, status, T("❌ Ничего не нашёл: ", "❌ Nothing found: ")+escape(text), tk)
+			tk := &Keyboard{Rows: [][]Button{{{Text: T(ctx, "🔎 Искать в TikTok", "🔎 Search TikTok"), URL: tiktokSearch(text)}}}}
+			b.tg.Edit(ctx, m.Chat.ID, status, T(ctx, "❌ Ничего не нашёл: ", "❌ Nothing found: ")+escape(text), tk)
 			return
 		}
 		b.ask(ctx, m.Chat.ID, status, pr)
 		return
 	}
-	status, err := b.tg.Send(ctx, m.Chat.ID, T("🔍 Смотрю ссылку…", "🔍 Looking at the link…"), m.MessageID, nil)
+	status, err := b.tg.Send(ctx, m.Chat.ID, T(ctx, "🔍 Смотрю ссылку…", "🔍 Looking at the link…"), m.MessageID, nil)
 	if err != nil {
 		log.Printf("sendMessage: %v", err)
 		return
@@ -287,7 +298,7 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 	var pr *Probe
 	if t, ok := shazamFromText(text); ok && musicService(link) == "shazam" {
 		t.Page = link // shared from the Shazam app: the title and artist are in the text
-		pr, err = musicProbe(link, "", []spTrack{t})
+		pr, err = musicProbe(ctx, link, "", []spTrack{t})
 	} else {
 		pr, err = b.probe(ctx, link)
 	}
@@ -302,7 +313,7 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 func (b *Bot) offer(ctx context.Context, chat, status int64, pr *Probe) {
 	if len(pr.Choices) == 1 && !pr.Confirm {
 		if needsHow(pr.Choices[0]) {
-			b.ask(ctx, chat, status, howProbe(pr, pr.Choices[0]))
+			b.ask(ctx, chat, status, howProbe(ctx, pr, pr.Choices[0]))
 			return
 		}
 		b.runJob(ctx, chat, status, pr, pr.Choices[0])
@@ -317,18 +328,18 @@ func (b *Bot) ask(ctx context.Context, chat, msg int64, pr *Probe) {
 	b.mu.Lock()
 	b.pending[pid] = pending{time.Now(), pr}
 	b.mu.Unlock()
-	title := T("Что качаем?", "What do we download?")
+	title := T(ctx, "Что качаем?", "What do we download?")
 	if pr.Title != "" {
 		title = escape(truncRunes(pr.Title, 200))
 	}
-	ask := T("Выбери качество:", "Pick the quality:")
+	ask := T(ctx, "Выбери качество:", "Pick the quality:")
 	switch {
 	case pr.Ask != "":
 		ask = pr.Ask
 	case pr.Confirm:
-		ask = T("Качаем?", "Download?")
+		ask = T(ctx, "Качаем?", "Download?")
 	}
-	b.tg.Edit(ctx, chat, msg, "<b>"+title+"</b>\n"+ask, keyboard(pid, pr))
+	b.tg.Edit(ctx, chat, msg, "<b>"+title+"</b>\n"+ask, keyboard(ctx, pid, pr))
 }
 
 func escape(s string) string { return html.EscapeString(s) }
@@ -340,7 +351,7 @@ func truncRunes(s string, n int) string {
 	return s
 }
 
-func keyboard(pid string, pr *Probe) *Keyboard {
+func keyboard(ctx context.Context, pid string, pr *Probe) *Keyboard {
 	kb := &Keyboard{}
 	var row []Button
 	cols := 2
@@ -366,17 +377,17 @@ func keyboard(pid string, pr *Probe) *Keyboard {
 	if pr.Query != "" && pr.Search != nil { // поиск по словам: листать YouTube и искать в ТикТоке
 		var nav []Button
 		if pr.Page > 0 {
-			nav = append(nav, Button{Text: T("◀️ Назад", "◀️ Back"), Data: fmt.Sprintf("pg:%s:%d", pid, pr.Page-1)})
+			nav = append(nav, Button{Text: T(ctx, "◀️ Назад", "◀️ Back"), Data: fmt.Sprintf("pg:%s:%d", pid, pr.Page-1)})
 		}
 		if pr.Search.hasNext(pr.Page) {
-			nav = append(nav, Button{Text: T("Ещё с YouTube ▶️", "More from YouTube ▶️"), Data: fmt.Sprintf("pg:%s:%d", pid, pr.Page+1)})
+			nav = append(nav, Button{Text: T(ctx, "Ещё с YouTube ▶️", "More from YouTube ▶️"), Data: fmt.Sprintf("pg:%s:%d", pid, pr.Page+1)})
 		}
 		if nav != nil {
 			kb.Rows = append(kb.Rows, nav)
 		}
-		kb.Rows = append(kb.Rows, []Button{{Text: T("🔎 Искать в TikTok", "🔎 Search TikTok"), URL: tiktokSearch(pr.Query)}})
+		kb.Rows = append(kb.Rows, []Button{{Text: T(ctx, "🔎 Искать в TikTok", "🔎 Search TikTok"), URL: tiktokSearch(pr.Query)}})
 	}
-	kb.Rows = append(kb.Rows, []Button{{Text: T("✖️ Отмена", "✖️ Cancel"), Data: "x:" + pid}})
+	kb.Rows = append(kb.Rows, []Button{{Text: T(ctx, "✖️ Отмена", "✖️ Cancel"), Data: "x:" + pid}})
 	return kb
 }
 
@@ -411,7 +422,7 @@ func (b *Bot) handleCallback(ctx context.Context, cq *CallbackQuery) {
 	switch parts[0] {
 	case "x":
 		b.takePending(parts[1])
-		b.tg.Answer(ctx, cq.ID, T("Отменил", "Cancelled"), false)
+		b.tg.Answer(ctx, cq.ID, T(ctx, "Отменил", "Cancelled"), false)
 		b.tg.Delete(ctx, chat, msg)
 	case "dl":
 		pr := b.takePending(parts[1])
@@ -420,12 +431,12 @@ func (b *Bot) handleCallback(ctx context.Context, cq *CallbackQuery) {
 			idx, _ = strconv.Atoi(parts[2])
 		}
 		if pr == nil || idx < 0 || idx >= len(pr.Choices) {
-			b.tg.Answer(ctx, cq.ID, T("Кнопки устарели, кинь ссылку ещё раз", "These buttons are old, send the link again"), true)
+			b.tg.Answer(ctx, cq.ID, T(ctx, "Кнопки устарели, кинь ссылку ещё раз", "These buttons are old, send the link again"), true)
 			return
 		}
 		b.tg.Answer(ctx, cq.ID, "", false)
 		if c := pr.Choices[idx]; c.Mode == "pick" { // выбрал видео из поиска: дальше как со ссылкой
-			b.tg.Edit(ctx, chat, msg, T("🔍 Смотрю…", "🔍 Looking…"), nil)
+			b.tg.Edit(ctx, chat, msg, T(ctx, "🔍 Смотрю…", "🔍 Looking…"), nil)
 			np, err := b.probe(ctx, c.Fmt)
 			if err != nil {
 				b.fail(ctx, chat, msg, "probe", err)
@@ -435,7 +446,7 @@ func (b *Bot) handleCallback(ctx context.Context, cq *CallbackQuery) {
 			return
 		}
 		if c := pr.Choices[idx]; needsHow(c) { // выбрал, что качать: теперь как отправить
-			b.ask(ctx, chat, msg, howProbe(pr, c))
+			b.ask(ctx, chat, msg, howProbe(ctx, pr, c))
 			return
 		}
 		b.runJob(ctx, chat, msg, pr, pr.Choices[idx])
@@ -446,14 +457,14 @@ func (b *Bot) handleCallback(ctx context.Context, cq *CallbackQuery) {
 			n, _ = strconv.Atoi(parts[2])
 		}
 		if pr == nil || pr.Search == nil || n < 0 || n >= maxPages {
-			b.tg.Answer(ctx, cq.ID, T("Кнопки устарели, напиши ещё раз", "These buttons are old, write again"), true)
+			b.tg.Answer(ctx, cq.ID, T(ctx, "Кнопки устарели, напиши ещё раз", "These buttons are old, write again"), true)
 			return
 		}
 		first := pr.Search.get(0)
 		np := first.Search.get(n)
 		if np == nil {
 			b.tg.Answer(ctx, cq.ID, "", false)
-			b.tg.Edit(ctx, chat, msg, T("🔍 Ищу ещё…", "🔍 Searching more…"), nil)
+			b.tg.Edit(ctx, chat, msg, T(ctx, "🔍 Ищу ещё…", "🔍 Searching more…"), nil)
 			np = b.pageProbe(ctx, first, n)
 		} else {
 			b.tg.Answer(ctx, cq.ID, "", false)
@@ -461,15 +472,30 @@ func (b *Bot) handleCallback(ctx context.Context, cq *CallbackQuery) {
 		if np == nil { // дальше пусто: остаёмся на этой странице, «Ещё» уже не покажется
 			cp := *pr // копия: у запомненной страницы вопрос остаётся прежним
 			np = &cp
-			np.Ask = T("Дальше на YouTube пусто. Что из этого?", "Nothing further on YouTube. Which one?")
+			np.Ask = T(ctx, "Дальше на YouTube пусто. Что из этого?", "Nothing further on YouTube. Which one?")
 		}
 		b.ask(ctx, chat, msg, np)
 	case "stop":
 		if b.stopJob(chat, msg) {
-			b.tg.Answer(ctx, cq.ID, T("Останавливаю", "Stopping"), false)
+			b.tg.Answer(ctx, cq.ID, T(ctx, "Останавливаю", "Stopping"), false)
 		} else {
-			b.tg.Answer(ctx, cq.ID, T("Уже не качается", "Not downloading any more"), false)
+			b.tg.Answer(ctx, cq.ID, T(ctx, "Уже не качается", "Not downloading any more"), false)
 		}
+	case "lng":
+		l := parts[1]
+		if l != "en" {
+			l = "ru"
+		}
+		b.setUserLang(ctx, cq.From.ID, chat, l)
+		ctx = withLang(ctx, l)
+		b.tg.Answer(ctx, cq.ID, T(ctx, "Теперь по-русски", "English now"), false)
+		b.tg.Edit(ctx, chat, msg, escape(b.help(ctx, cq.From.ID)), langKB())
+	case "ed":
+		b.tg.Answer(ctx, cq.ID, T(ctx, "Отменил", "Cancelled"), false)
+		if e := b.takeEdit(chat); e != nil && e.ask != msg { // кнопка от старого вопроса, новый не трогаем
+			b.putEdit(chat, e)
+		}
+		b.tg.Delete(ctx, chat, msg)
 	case "cv":
 		b.convertButton(ctx, cq, parts[1])
 	case "rel":
@@ -492,7 +518,7 @@ func (b *Bot) fail(ctx context.Context, chat, status int64, what string, err err
 		return
 	}
 	log.Printf("%s: %v", what, err)
-	b.tg.Edit(ctx, chat, status, T("❌ Что-то сломалось (", "❌ Something broke (")+what+").", nil)
+	b.tg.Edit(ctx, chat, status, T(ctx, "❌ Что-то сломалось (", "❌ Something broke (")+what+").", nil)
 }
 
 func (b *Bot) runJob(parent context.Context, chat, status int64, pr *Probe, ch Choice) {
@@ -507,11 +533,11 @@ func (b *Bot) runJob(parent context.Context, chat, status int64, pr *Probe, ch C
 		b.jmu.Unlock()
 		stop()
 	}()
-	stopKB := &Keyboard{Rows: [][]Button{{btn(T("✖️ Отмена", "✖️ Cancel"), "stop:job")}}}
+	stopKB := &Keyboard{Rows: [][]Button{{btn(T(ctx, "✖️ Отмена", "✖️ Cancel"), "stop:job")}}}
 	// cancelled: человек нажал «Отмена» (а не бот выключается)
 	cancelled := func() bool {
 		if ctx.Err() != nil && parent.Err() == nil {
-			b.tg.Edit(parent, chat, status, T("✖️ Отменил: ", "✖️ Cancelled: ")+escape(ch.Label), nil)
+			b.tg.Edit(parent, chat, status, T(ctx, "✖️ Отменил: ", "✖️ Cancelled: ")+escape(ch.Label), nil)
 			return true
 		}
 		return false
@@ -520,7 +546,7 @@ func (b *Bot) runJob(parent context.Context, chat, status int64, pr *Probe, ch C
 	select {
 	case b.sem <- struct{}{}:
 	default:
-		b.tg.Edit(ctx, chat, status, T("⏳ В очереди: ", "⏳ Waiting: ")+label, stopKB)
+		b.tg.Edit(ctx, chat, status, T(ctx, "⏳ В очереди: ", "⏳ Waiting: ")+label, stopKB)
 		select {
 		case b.sem <- struct{}{}:
 		case <-ctx.Done():
@@ -529,7 +555,7 @@ func (b *Bot) runJob(parent context.Context, chat, status int64, pr *Probe, ch C
 		}
 	}
 	defer func() { <-b.sem }()
-	b.tg.Edit(ctx, chat, status, T("⏬ Качаю: ", "⏬ Downloading: ")+label, stopKB)
+	b.tg.Edit(ctx, chat, status, T(ctx, "⏬ Качаю: ", "⏬ Downloading: ")+label, stopKB)
 
 	dir := filepath.Join(b.cfg.Work, randHex(8))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -551,11 +577,11 @@ func (b *Bot) runJob(parent context.Context, chat, status int64, pr *Probe, ch C
 			var kb *Keyboard
 			t := pr.Spotify[0]
 			if t.Page != "" && t.Source != "text" {
-				kb = &Keyboard{Rows: [][]Button{{{Text: T("▶️ Открыть в ", "▶️ Open in ") + serviceName(t.Source), URL: t.Page}}}}
+				kb = &Keyboard{Rows: [][]Button{{{Text: T(ctx, "▶️ Открыть в ", "▶️ Open in ") + serviceName(ctx, t.Source), URL: t.Page}}}}
 			}
-			b.tg.Edit(ctx, chat, status, T("❌ Не нашёл ни на YouTube, ни на SoundCloud: ", "❌ Not found on YouTube or SoundCloud: ")+escape(misses[0]), kb)
+			b.tg.Edit(ctx, chat, status, T(ctx, "❌ Не нашёл ни на YouTube, ни на SoundCloud: ", "❌ Not found on YouTube or SoundCloud: ")+escape(misses[0]), kb)
 		default:
-			b.tg.Edit(ctx, chat, status, T("⚠️ Не нашёл ни на YouTube, ни на SoundCloud:\n", "⚠️ Not found on YouTube or SoundCloud:\n")+escape(strings.Join(misses, "\n")), nil)
+			b.tg.Edit(ctx, chat, status, T(ctx, "⚠️ Не нашёл ни на YouTube, ни на SoundCloud:\n", "⚠️ Not found on YouTube or SoundCloud:\n")+escape(strings.Join(misses, "\n")), nil)
 		}
 		return
 	}
@@ -602,7 +628,7 @@ func (b *Bot) runJob(parent context.Context, chat, status int64, pr *Probe, ch C
 			}
 		}
 	}
-	b.tg.Edit(ctx, chat, status, T("📤 Отправляю…", "📤 Sending…"), nil)
+	b.tg.Edit(ctx, chat, status, T(ctx, "📤 Отправляю…", "📤 Sending…"), nil)
 	skipped, err := b.sendItems(ctx, chat, items)
 	if err != nil {
 		b.fail(ctx, chat, status, "send", err)

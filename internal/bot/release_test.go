@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -55,7 +56,7 @@ func TestPendingRelease(t *testing.T) {
 
 func TestReleaseText(t *testing.T) {
 	Version = "v0.1.1"
-	s := releaseText("v0.1.2")
+	s := releaseText(context.Background(), "v0.1.2")
 	if !strings.Contains(s, "v0.1.2") || !strings.Contains(s, "releases/latest/download/install.") || strings.Contains(s, "\u2014") {
 		t.Fatal(s)
 	}

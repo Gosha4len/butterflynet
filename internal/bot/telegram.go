@@ -23,7 +23,8 @@ import (
 )
 
 type User struct {
-	ID int64 `json:"id"`
+	ID           int64  `json:"id"`
+	LanguageCode string `json:"language_code"`
 }
 
 type Chat struct {
@@ -41,6 +42,8 @@ type TGFile struct {
 	FileID    string `json:"file_id"`
 	FileSize  int64  `json:"file_size"`
 	Duration  int    `json:"duration"`
+	Width     int    `json:"width"`
+	Height    int    `json:"height"`
 	FileName  string `json:"file_name"`
 	MimeType  string `json:"mime_type"`
 	Title     string `json:"title"`
@@ -69,6 +72,7 @@ type Message struct {
 	Video       *TGFile      `json:"video"`
 	Voice       *TGFile      `json:"voice"`
 	VideoNote   *TGFile      `json:"video_note"`
+	Animation   *TGFile      `json:"animation"`
 	Document    *TGFile      `json:"document"`
 	ReplyTo     *Message     `json:"reply_to_message"`
 	Markup      *Keyboard    `json:"reply_markup"`

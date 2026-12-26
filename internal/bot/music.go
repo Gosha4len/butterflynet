@@ -56,14 +56,14 @@ func musicService(raw string) string {
 	return ""
 }
 
-func serviceName(s string) string {
+func serviceName(ctx context.Context, s string) string {
 	switch s {
 	case "apple":
 		return "Apple Music"
 	case "deezer":
 		return "Deezer"
 	case "yandex":
-		return T("Яндекс Музыка", "Yandex Music")
+		return T(ctx, "Яндекс Музыка", "Yandex Music")
 	case "spotify":
 		return "Spotify"
 	case "shazam":
@@ -107,11 +107,11 @@ func appleTracks(ctx context.Context, raw string, max int) (string, []spTrack, e
 	u, _ := url.Parse(raw)
 	m := appleRe.FindStringSubmatch(u.Path)
 	if m == nil {
-		return "", nil, &Failed{T("Это ссылка Apple Music не на трек или альбом.", "This Apple Music link is not a track or album.")}
+		return "", nil, &Failed{T(ctx, "Это ссылка Apple Music не на трек или альбом.", "This Apple Music link is not a track or album.")}
 	}
 	country, kind, id := m[1], m[2], m[3]
 	if kind == "playlist" {
-		return "", nil, &Failed{T("Плейлисты Apple Music открыто не читаются. Пришли трек или альбом.", "Apple Music playlists cannot be read openly. Send a track or an album.")}
+		return "", nil, &Failed{T(ctx, "Плейлисты Apple Music открыто не читаются. Пришли трек или альбом.", "Apple Music playlists cannot be read openly. Send a track or an album.")}
 	}
 	q := url.Values{"country": {country}}
 	if i := u.Query().Get("i"); i != "" { // a track inside an album link
@@ -186,7 +186,7 @@ func deezerTracks(ctx context.Context, raw string, max int) (string, []spTrack, 
 	}
 	m := deezerRe.FindStringSubmatch(raw)
 	if m == nil {
-		return "", nil, &Failed{T("Это ссылка Deezer не на трек, альбом или плейлист.", "This Deezer link is not a track, album or playlist.")}
+		return "", nil, &Failed{T(ctx, "Это ссылка Deezer не на трек, альбом или плейлист.", "This Deezer link is not a track, album or playlist.")}
 	}
 	kind, id := m[1], m[2]
 	if kind == "track" {
@@ -286,7 +286,7 @@ func (y yandexTrackJSON) track(album string) spTrack {
 func yandexTracks(ctx context.Context, raw string, max int) (string, []spTrack, error) {
 	blocked := func(code int) error {
 		if code == 451 || code == 403 {
-			return &Failed{T("Яндекс Музыка не открывается из страны, где стоит этот компьютер (она работает в России и некоторых странах СНГ).\nПришли название текстом, например «Исполнитель - Трек», и я найду его на YouTube или SoundCloud.",
+			return &Failed{T(ctx, "Яндекс Музыка не открывается из страны, где стоит этот компьютер (она работает в России и некоторых странах СНГ).\nПришли название текстом, например «Исполнитель - Трек», и я найду его на YouTube или SoundCloud.",
 				"Yandex Music does not open from the country this computer is in (it works in Russia and some CIS countries).\nSend the name as text, like \"Artist - Title\", and I will find it on YouTube or SoundCloud.")}
 		}
 		return nil
@@ -360,7 +360,7 @@ func yandexTracks(ctx context.Context, raw string, max int) (string, []spTrack, 
 		}
 		return res.Result.Title, tracks, nil
 	}
-	return "", nil, &Failed{T("Это ссылка Яндекс Музыки не на трек, альбом или плейлист.", "This Yandex Music link is not a track, album or playlist.")}
+	return "", nil, &Failed{T(ctx, "Это ссылка Яндекс Музыки не на трек, альбом или плейлист.", "This Yandex Music link is not a track, album or playlist.")}
 }
 
 // ---------- Shazam ----------
@@ -411,7 +411,7 @@ func shazamTracks(ctx context.Context, raw string) ([]spTrack, error) {
 			}
 		}
 	}
-	return nil, &Failed{T("Из этой ссылки Шазама не вышло понять трек. Поделись треком из приложения Шазам целиком (с текстом) или пришли название.",
+	return nil, &Failed{T(ctx, "Из этой ссылки Шазама не вышло понять трек. Поделись треком из приложения Шазам целиком (с текстом) или пришли название.",
 		"Could not tell the track from this Shazam link. Share the track from the Shazam app with its text, or send the name.")}
 }
 
@@ -438,20 +438,20 @@ func (b *Bot) probeMusic(ctx context.Context, link, service string) (*Probe, err
 		if errors.As(err, &f) {
 			return nil, err
 		}
-		return nil, &Failed{fmt.Sprintf(T("%s не отдал данные по ссылке (%v).", "%s gave no data for the link (%v)."), serviceName(service), err)}
+		return nil, &Failed{fmt.Sprintf(T(ctx, "%s не отдал данные по ссылке (%v).", "%s gave no data for the link (%v)."), serviceName(ctx, service), err)}
 	}
-	return musicProbe(link, title, tracks)
+	return musicProbe(ctx, link, title, tracks)
 }
 
-func musicProbe(link, title string, tracks []spTrack) (*Probe, error) {
+func musicProbe(ctx context.Context, link, title string, tracks []spTrack) (*Probe, error) {
 	if len(tracks) == 0 {
-		return nil, &Failed{T("Здесь не нашлось треков.", "No tracks here.")}
+		return nil, &Failed{T(ctx, "Здесь не нашлось треков.", "No tracks here.")}
 	}
 	choice := Choice{Label: "🎵 MP3 320", Mode: "spotify"}
 	if len(tracks) == 1 {
 		return &Probe{URL: link, Title: tracks[0].display(), Choices: []Choice{choice}, Spotify: tracks}, nil
 	}
-	choice.Label = fmt.Sprintf(T("📥 Все треки (%d), MP3 320", "📥 All tracks (%d), MP3 320"), len(tracks))
+	choice.Label = fmt.Sprintf(T(ctx, "📥 Все треки (%d), MP3 320", "📥 All tracks (%d), MP3 320"), len(tracks))
 	return &Probe{URL: link, Title: title, Choices: []Choice{choice}, Spotify: tracks, Confirm: true}, nil
 }
 
@@ -570,7 +570,7 @@ func (b *Bot) textProbe(ctx context.Context, raw string, q spTrack) *Probe {
 		cands, _ = b.siteSearchRange(ctx, fmt.Sprintf("ytsearch%d:", firstPage), "youtube", raw, 1, firstPage)
 	}
 	<-done
-	pr := &Probe{Title: "🔍 " + raw, Confirm: true, Cols: 1, Ask: T("Что из этого?", "Which one?"), Query: raw}
+	pr := &Probe{Title: "🔍 " + raw, Confirm: true, Cols: 1, Ask: T(ctx, "Что из этого?", "Which one?"), Query: raw}
 	pr.Search = &pages{list: []*Probe{pr}}
 	if song.Source != "text" { // каталог узнал песню
 		pr.Spotify = []spTrack{song}
@@ -691,7 +691,7 @@ func (b *Bot) pageProbe(ctx context.Context, first *Probe, n int) *Probe {
 		first.Search.setEnd(n)
 		return nil
 	}
-	pr := &Probe{Title: first.Title, Confirm: true, OneCol: true, Ask: T("Что из этого?", "Which one?"),
+	pr := &Probe{Title: first.Title, Confirm: true, OneCol: true, Ask: T(ctx, "Что из этого?", "Which one?"),
 		Query: first.Query, Page: n, Search: first.Search}
 	for _, c := range pool[from:min(from+morePage, len(pool))] {
 		pr.Choices = append(pr.Choices, Choice{
