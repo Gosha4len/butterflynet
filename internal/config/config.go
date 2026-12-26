@@ -105,6 +105,7 @@ const (
 type Person struct {
 	ID    int64  `json:"id"`
 	Note  string `json:"note"`
+	No    int    `json:"no,omitempty"`    // номер в списке, у каждого свой навсегда
 	Until int64  `json:"until,omitempty"` // до какого времени есть доступ, 0 - навсегда
 }
 
@@ -114,7 +115,8 @@ type Settings struct {
 	Owner      int64            `json:"owner"`  // Telegram ID of the owner
 	Access     string           `json:"access"` // owner | list | all
 	People     []Person         `json:"people"`
-	Langs      map[int64]string `json:"langs,omitempty"` // язык, который человек выбрал сам
+	Langs      map[int64]string `json:"langs,omitempty"`   // язык, который человек выбрал сам
+	LastNo     int              `json:"last_no,omitempty"` // последний выданный номер
 	Invites    []Invite         `json:"invites,omitempty"`
 	Allowed    []int64          `json:"allowed,omitempty"` // old format, moved into People when loaded
 	BotAPIURL  string           `json:"bot_api_url,omitempty"`
@@ -133,6 +135,7 @@ func (s *Settings) Defaults() {
 		s.AddPerson(id, "")
 	}
 	s.Allowed = nil
+	s.numberPeople()
 	switch s.Access {
 	case AccessOwner, AccessList, AccessAll:
 	default:
@@ -187,7 +190,7 @@ func (s *Settings) AddPerson(id int64, note string) bool {
 			return true
 		}
 	}
-	s.People = append(s.People, Person{ID: id, Note: note})
+	s.People = append(s.People, Person{ID: id, Note: note, No: s.nextNo()})
 	return true
 }
 

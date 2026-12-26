@@ -213,18 +213,3 @@ func (b *Bot) sendCard(ctx context.Context, chat int64, caption string) error {
 	return b.tg.Upload(ctx, "sendPhoto", map[string]string{"chat_id": itoa(chat), "caption": caption, "parse_mode": "HTML"},
 		[]FilePart{{Field: "photo", Path: f.Name()}}, nil)
 }
-
-// showPerson: один человек из списка, его срок и подпись.
-func (b *Bot) showPerson(ctx context.Context, chat, msg, id int64) {
-	s := b.snapshot()
-	p, ok := s.Find(id)
-	if !ok {
-		b.showPeople(ctx, chat, msg)
-		return
-	}
-	pid := itoa(id)
-	rows := append(daysRows(ctx, "set:term:"+pid+":"),
-		[]Button{btn(T(ctx, "✏️ Подпись", "✏️ Note"), "set:note:"+pid), btn(T(ctx, "🗑 Убрать", "🗑 Remove"), "set:del:"+pid)}, peopleRow(ctx))
-	b.tg.Edit(ctx, chat, msg, fmt.Sprintf(T(ctx, "<b>%s</b> · <code>%d</code>\nДоступ: %s\n\nНовый срок считается с этой минуты:", "<b>%s</b> · <code>%d</code>\nAccess: %s\n\nA new time starts from this minute:"),
-		escape(p.Note), id, termName(ctx, p)), &Keyboard{Rows: rows})
-}

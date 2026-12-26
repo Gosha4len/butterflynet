@@ -207,13 +207,18 @@ func (b *Bot) settingsButton(ctx context.Context, cq *CallbackQuery, args []stri
 			"How long to keep downloaded files over 20 MB on the computer?\n\nWhile a file is kept, its buttons work: cut, circle, GIF, sound. Smaller files need no copy, Telegram gives them back. It takes 5 GB at most, then the oldest are deleted."), kb)
 	case "people":
 		b.setWait(chat, "")
-		b.showPeople(ctx, chat, msg)
+		page, _ := strconv.Atoi(arg(1))
+		b.showPeople(ctx, chat, msg, page, "")
+	case "find":
+		b.askFind(ctx, chat, msg)
+	case "links":
+		b.showLinks(ctx, chat, msg)
 	case "mode":
 		mode := arg(1)
 		if mode == config.AccessOwner || mode == config.AccessList || mode == config.AccessAll {
 			b.change(func(s *config.Settings) { s.Access = mode })
 		}
-		b.showPeople(ctx, chat, msg)
+		b.showPeople(ctx, chat, msg, 0, "")
 	case "add":
 		b.askPerson(ctx, chat)
 	case "invite":
@@ -225,7 +230,7 @@ func (b *Bot) settingsButton(ctx context.Context, cq *CallbackQuery, args []stri
 		b.makeInvite(ctx, chat, msg, days)
 	case "unlink":
 		b.change(func(s *config.Settings) { s.RevokeInvite(arg(1)) })
-		b.showPeople(ctx, chat, msg)
+		b.showLinks(ctx, chat, msg)
 	case "term":
 		id, _ := strconv.ParseInt(arg(1), 10, 64)
 		if days, err := strconv.Atoi(arg(2)); err == nil && slices.Contains(config.AccessDays, days) {
@@ -244,8 +249,16 @@ func (b *Bot) settingsButton(ctx context.Context, cq *CallbackQuery, args []stri
 		}
 	case "del":
 		id, _ := strconv.ParseInt(arg(1), 10, 64)
-		b.change(func(s *config.Settings) { s.RemovePerson(id) })
-		b.showPeople(ctx, chat, msg)
+		s := b.snapshot()
+		notice := ""
+		if p, ok := s.Find(id); ok {
+			if err := b.change(func(s *config.Settings) { s.RemovePerson(id) }); err != nil {
+				log.Printf("settings: %v", err)
+			} else {
+				notice = fmt.Sprintf(T(ctx, "🗑 Доступа больше нет: %d. %s\n\n", "🗑 No access any more: %d. %s\n\n"), p.No, escape(personName(ctx, p)))
+			}
+		}
+		b.showPeople(ctx, chat, msg, 0, notice)
 	case "user":
 		var me struct {
 			Username string `json:"username"`
@@ -274,62 +287,6 @@ func modeButton(cur, mode, text string) Button {
 		text = "✅ " + text
 	}
 	return btn(text, "set:mode:"+mode)
-}
-
-func (b *Bot) showPeople(ctx context.Context, chat, msg int64) {
-	s := b.snapshot()
-	text := T(ctx, "<b>👥 Кто пользуется ботом</b>\n\n", "<b>👥 Who may use the bot</b>\n\n")
-	switch s.Access {
-	case config.AccessOwner:
-		text += T(ctx, "Сейчас: <b>только ты</b>. Остальных бот молча не замечает.", "Now: <b>only you</b>. The bot silently ignores everyone else.")
-	case config.AccessList:
-		text += T(ctx, "Сейчас: <b>ты и люди из списка</b>. Остальных бот молча не замечает.", "Now: <b>you and the people in the list</b>. The bot silently ignores everyone else.")
-	case config.AccessAll:
-		text += T(ctx, "Сейчас: <b>все</b>. Любой, кто найдёт бота, качает через твой компьютер и интернет.",
-			"Now: <b>everyone</b>. Anyone who finds the bot downloads through your computer and internet.")
-	}
-	text += T(ctx, "\nНастройки всегда меняешь только ты.", "\nOnly you can change the settings.")
-	if len(s.People) > 0 {
-		text += T(ctx, "\n\n<b>Список:</b>", "\n\n<b>The list:</b>")
-		for _, p := range s.People {
-			note := p.Note
-			if note == "" {
-				note = T(ctx, "без подписи", "no note")
-			}
-			text += fmt.Sprintf("\n• %s · <code>%d</code> · %s", escape(note), p.ID, termName(ctx, p))
-		}
-		if s.Access != config.AccessList {
-			text += T(ctx, "\n<i>Список сейчас не действует: включи «Я и список».</i>", "\n<i>The list is not in use now: turn on \"Me and the list\".</i>")
-		}
-	}
-	s.DropInvites(time.Now())
-	if len(s.Invites) > 0 {
-		text += T(ctx, "\n\n<b>Ссылки ждут:</b>", "\n\n<b>Links waiting:</b>")
-		for _, i := range s.Invites {
-			text += fmt.Sprintf(T(ctx, "\n• %s · доступ %s · ссылка до %s", "\n• %s · access %s · link until %s"), escape(i.Note), daysName(ctx, i.Days), dateName(i.Until))
-		}
-		if s.Access == config.AccessOwner {
-			text += T(ctx, "\n<i>Пока стоит «Только я», ссылки не работают.</i>", "\n<i>While \"Only me\" is on, the links do not work.</i>")
-		}
-	}
-	kb := &Keyboard{Rows: [][]Button{
-		{modeButton(s.Access, config.AccessOwner, T(ctx, "Только я", "Only me")), modeButton(s.Access, config.AccessList, T(ctx, "Я и список", "Me and the list"))},
-		{modeButton(s.Access, config.AccessAll, T(ctx, "Все", "Everyone"))},
-	}}
-	for _, p := range s.People {
-		label := p.Note
-		if label == "" {
-			label = strconv.FormatInt(p.ID, 10)
-		}
-		id := strconv.FormatInt(p.ID, 10)
-		kb.Rows = append(kb.Rows, []Button{btn("👤 "+truncRunes(label, 24), "set:edit:"+id), btn("🗑", "set:del:"+id)})
-	}
-	for _, i := range s.Invites {
-		kb.Rows = append(kb.Rows, []Button{btn(T(ctx, "✖️ Отозвать ссылку: ", "✖️ Revoke the link: ")+truncRunes(i.Note, 24), "set:unlink:"+i.ID())})
-	}
-	kb.Rows = append(kb.Rows, []Button{btn(T(ctx, "🔗 Пригласить по ссылке", "🔗 Invite with a link"), "set:invite")})
-	kb.Rows = append(kb.Rows, []Button{btn(T(ctx, "➕ Добавить человека", "➕ Add a person"), "set:add")}, backRow(ctx))
-	b.tg.Edit(ctx, chat, msg, text, kb)
 }
 
 func (b *Bot) setKeep(hours int) error {
@@ -444,14 +401,18 @@ func (b *Bot) settingsInput(ctx context.Context, m *Message) bool {
 		b.savePerson(ctx, chat, id, note)
 		return true
 	}
-	if strings.HasPrefix(what, "invite:") || strings.HasPrefix(what, "rename:") {
+	if strings.HasPrefix(what, "invite:") || strings.HasPrefix(what, "rename:") || what == "find" {
 		if urlRe.MatchString(text) { // передумал и кинул ссылку на видео
 			b.setWait(chat, "")
 			return false
 		}
 		note := truncRunes(strings.Join(strings.Fields(text), " "), 60)
 		if note == "" {
-			b.tg.Send(ctx, chat, T(ctx, "Пришли имя текстом: кто это.", "Send the name as text: who it is."), m.MessageID, nil)
+			b.tg.Send(ctx, chat, T(ctx, "Пришли текстом.", "Send it as text."), m.MessageID, nil)
+			return true
+		}
+		if what == "find" {
+			b.find(ctx, chat, m.MessageID, note)
 			return true
 		}
 		if strings.HasPrefix(what, "invite:") {

@@ -180,7 +180,10 @@ func TestInviteFlow(t *testing.T) {
 	if say(70, "/start "+code); b.snapshot().People[0].Until != 0 || len(b.snapshot().Invites) != 1 {
 		t.Error("someone with full access must not burn or shorten anything")
 	}
-	if got := tap(1, "set:people"); !strings.Contains(got, "Ссылки ждут") || !strings.Contains(got, "set:unlink:") || strings.Contains(got, code) {
+	if got := tap(1, "set:people"); !strings.Contains(got, "Ссылки ждут: 1") {
+		t.Errorf("%s", got)
+	}
+	if got := tap(1, "set:links"); !strings.Contains(got, "set:unlink:") || strings.Contains(got, code) {
 		t.Errorf("%s", got)
 	}
 	// после перезапуска всё на месте
@@ -210,5 +213,86 @@ func TestInviteLimit(t *testing.T) {
 	}
 	if _, _, ok := s.NewInvite("x", 1, now.Add(25*time.Hour)); !ok || len(s.Invites) != 1 {
 		t.Fatal("old links must go")
+	}
+}
+
+func TestPeopleListLong(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var last string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var v struct {
+			Text   string    `json:"text"`
+			Markup *Keyboard `json:"reply_markup"`
+		}
+		json.NewDecoder(r.Body).Decode(&v)
+		if v.Text != "" {
+			last = v.Text
+			for _, row := range v.Markup.Rows {
+				last += "\n"
+				for _, x := range row {
+					last += "[" + x.Text + "|" + x.Data + "]"
+					if len(x.Data) > 64 {
+						t.Errorf("button data is too long: %s", x.Data)
+					}
+				}
+			}
+			if n := len([]rune(v.Text)); n > 4096 {
+				t.Errorf("message of %d characters", n)
+			}
+		}
+		io.WriteString(w, `{"ok":true,"result":{"message_id":5}}`)
+	}))
+	defer srv.Close()
+	s := &config.Settings{Owner: 1, Lang: "ru", Access: config.AccessList}
+	for i := int64(1); i <= 60; i++ {
+		s.AddPerson(9000000000+i, strings.Repeat("Ж", 55)+itoa(i))
+	}
+	s.People[6].Note, s.People[20].Note, s.People[41].Note = "Алёна", "Аня Петрова", "аня 33"
+	b := &Bot{cfg: &Config{Work: dir}, tg: NewTG(srv.URL, "T"), layout: config.Layout{Etc: dir, State: dir},
+		edits: map[int64]*edit{}, wait: map[int64]string{}, settings: s}
+	ctx := context.Background()
+	tap := func(data string) string {
+		last = ""
+		b.handle(ctx, Update{CallbackQuery: &CallbackQuery{ID: "1", From: User{ID: 1}, Data: data, Message: &Message{MessageID: 4, Chat: Chat{ID: 1}}}})
+		return last
+	}
+	find := func(q string) string {
+		tap("set:find")
+		last = ""
+		b.handle(ctx, Update{Message: &Message{MessageID: 3, From: &User{ID: 1}, Chat: Chat{ID: 1}, Text: q}})
+		return last
+	}
+	if got := tap("set:people"); !strings.Contains(got, "[1 / 6|") || !strings.Contains(got, "[10|set:edit:9000000010]") || strings.Contains(got, "[11|") {
+		t.Errorf("page 1: %s", got)
+	}
+	if got := tap("set:people:5"); !strings.Contains(got, "[60|") || !strings.Contains(got, "[▶️|set:people:0]") {
+		t.Errorf("the last page: %s", got)
+	}
+	tap("set:people:999")
+	for q, want := range map[string]string{"7": "<b>7. Алёна", "№7": "<b>7. Алёна", "алена": "<b>7. Алёна", "9000000021": "<b>21. Аня Петрова", "петр": "<b>21. Аня Петрова", "33": "<b>33. Ж"} {
+		if got := find(q); !strings.HasPrefix(got, want) || !strings.Contains(got, "set:del:") {
+			t.Errorf("%q: %s", q, got)
+		}
+	}
+	if got := find("аня"); !strings.Contains(got, "Нашёл: 2") || !strings.Contains(got, "[21|") || !strings.Contains(got, "[42|") {
+		t.Errorf("two people: %s", got)
+	}
+	find("ж") // длинный ответ обязан влезть в сообщение
+	if got := find("Зинаида"); !strings.Contains(got, "Никого не нашёл") || b.waiting(1) != "find" {
+		t.Errorf("nobody: %s", got)
+	}
+	// убрали седьмого: остальные номера на месте, седьмой больше никому не достаётся
+	if got := tap("set:del:9000000007"); !strings.Contains(got, "Доступа больше нет: 7. Алёна") || b.can(9000000007) {
+		t.Errorf("remove: %s", got)
+	}
+	if got := find("8"); !strings.HasPrefix(got, "<b>8. ") {
+		t.Errorf("numbers moved: %s", got)
+	}
+	tap("set:del:9000000060")
+	b.change(func(s *config.Settings) { s.AddPerson(5, "Новый") })
+	l, err := config.LoadSettings(b.layout.SettingsFile())
+	if p, _ := l.Find(5); err != nil || p.No != 61 {
+		t.Errorf("a number was given twice: %d %v", p.No, err)
 	}
 }
