@@ -51,8 +51,8 @@ func TestLangFor(t *testing.T) {
 		u    User
 		want string
 	}{
-		{User{1, "en"}, "ru"}, {User{2, "en-US"}, "en"}, {User{3, "ru"}, "ru"}, {User{4, ""}, "ru"},
-		{User{5, "en"}, "ru"}, {User{6, "ko"}, "en"}, {User{7, "kk"}, "ru"},
+		{User{ID: 1, LanguageCode: "en"}, "ru"}, {User{ID: 2, LanguageCode: "en-US"}, "en"}, {User{ID: 3, LanguageCode: "ru"}, "ru"}, {User{ID: 4, LanguageCode: ""}, "ru"},
+		{User{ID: 5, LanguageCode: "en"}, "ru"}, {User{ID: 6, LanguageCode: "ko"}, "en"}, {User{ID: 7, LanguageCode: "kk"}, "ru"},
 	} {
 		if got := b.langFor(&c.u); got != c.want {
 			t.Errorf("%+v: %s, want %s", c.u, got, c.want)

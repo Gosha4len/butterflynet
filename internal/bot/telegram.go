@@ -25,6 +25,8 @@ import (
 type User struct {
 	ID           int64  `json:"id"`
 	LanguageCode string `json:"language_code"`
+	FirstName    string `json:"first_name"`
+	Username     string `json:"username"`
 }
 
 type Chat struct {

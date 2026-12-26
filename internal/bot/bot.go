@@ -208,7 +208,10 @@ func (b *Bot) handle(ctx context.Context, u Update) {
 		}
 	}()
 	switch {
-	case u.Message != nil && u.Message.From != nil && b.can(u.Message.From.ID):
+	case u.Message != nil && u.Message.From != nil && b.redeem(ctx, u.Message):
+	case u.Message != nil && u.Message.From != nil && !b.can(u.Message.From.ID):
+		b.expired(ctx, u.Message)
+	case u.Message != nil && u.Message.From != nil:
 		b.handleMessage(withLang(ctx, b.langFor(u.Message.From)), u.Message)
 	case u.CallbackQuery != nil && b.can(u.CallbackQuery.From.ID):
 		b.handleCallback(withLang(ctx, b.langFor(&u.CallbackQuery.From)), u.CallbackQuery)

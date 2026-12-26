@@ -13,8 +13,10 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Gosha4len/butterflynet/internal/config"
@@ -27,6 +29,7 @@ func (b *Bot) snapshot() config.Settings {
 	defer b.smu.Unlock()
 	s := *b.settings
 	s.People = append([]config.Person(nil), b.settings.People...)
+	s.Invites = slices.Clone(s.Invites)
 	s.Langs = maps.Clone(s.Langs)
 	return s
 }
@@ -37,6 +40,7 @@ func (b *Bot) change(f func(s *config.Settings)) error {
 	defer b.smu.Unlock()
 	next := *b.settings
 	next.People = append([]config.Person(nil), b.settings.People...)
+	next.Invites = slices.Clone(next.Invites)
 	next.Langs = maps.Clone(next.Langs)
 	f(&next)
 	if err := config.SaveSettings(b.layout.SettingsFile(), &next); err != nil {
@@ -202,6 +206,7 @@ func (b *Bot) settingsButton(ctx context.Context, cq *CallbackQuery, args []stri
 		b.tg.Edit(ctx, chat, msg, T(ctx, "Сколько хранить на компьютере скачанные файлы больше 20 МБ?\n\nПока файл хранится, под ним работают кнопки: обрезать, кружок, гифка, звук. Файлы поменьше хранить не нужно, их Telegram отдаёт сам. Всего займёт не больше 5 ГБ, потом удаляются самые старые.",
 			"How long to keep downloaded files over 20 MB on the computer?\n\nWhile a file is kept, its buttons work: cut, circle, GIF, sound. Smaller files need no copy, Telegram gives them back. It takes 5 GB at most, then the oldest are deleted."), kb)
 	case "people":
+		b.setWait(chat, "")
 		b.showPeople(ctx, chat, msg)
 	case "mode":
 		mode := arg(1)
@@ -211,10 +216,30 @@ func (b *Bot) settingsButton(ctx context.Context, cq *CallbackQuery, args []stri
 		b.showPeople(ctx, chat, msg)
 	case "add":
 		b.askPerson(ctx, chat)
+	case "invite":
+		days, err := strconv.Atoi(arg(1))
+		if err != nil || !slices.Contains(config.AccessDays, days) {
+			b.askInvite(ctx, chat, msg)
+			return
+		}
+		b.makeInvite(ctx, chat, msg, days)
+	case "unlink":
+		b.change(func(s *config.Settings) { s.RevokeInvite(arg(1)) })
+		b.showPeople(ctx, chat, msg)
+	case "term":
+		id, _ := strconv.ParseInt(arg(1), 10, 64)
+		if days, err := strconv.Atoi(arg(2)); err == nil && slices.Contains(config.AccessDays, days) {
+			b.change(func(s *config.Settings) { s.SetTerm(id, days, time.Now()) })
+		}
+		b.showPerson(ctx, chat, msg, id)
 	case "edit":
 		id, _ := strconv.ParseInt(arg(1), 10, 64)
+		b.setWait(chat, "")
+		b.showPerson(ctx, chat, msg, id)
+	case "note":
+		id, _ := strconv.ParseInt(arg(1), 10, 64)
 		if id > 0 {
-			b.setWait(chat, "note:"+strconv.FormatInt(id, 10)+":")
+			b.setWait(chat, "rename:"+strconv.FormatInt(id, 10))
 			b.tg.Send(ctx, chat, fmt.Sprintf(T(ctx, "Пришли новую подпись для %d (кто это, до 60 знаков).", "Send a new note for %d (who it is, up to 60 characters)."), id), 0, nil)
 		}
 	case "del":
@@ -271,10 +296,20 @@ func (b *Bot) showPeople(ctx context.Context, chat, msg int64) {
 			if note == "" {
 				note = T(ctx, "без подписи", "no note")
 			}
-			text += fmt.Sprintf("\n• %s · <code>%d</code>", escape(note), p.ID)
+			text += fmt.Sprintf("\n• %s · <code>%d</code> · %s", escape(note), p.ID, termName(ctx, p))
 		}
 		if s.Access != config.AccessList {
 			text += T(ctx, "\n<i>Список сейчас не действует: включи «Я и список».</i>", "\n<i>The list is not in use now: turn on \"Me and the list\".</i>")
+		}
+	}
+	s.DropInvites(time.Now())
+	if len(s.Invites) > 0 {
+		text += T(ctx, "\n\n<b>Ссылки ждут:</b>", "\n\n<b>Links waiting:</b>")
+		for _, i := range s.Invites {
+			text += fmt.Sprintf(T(ctx, "\n• %s · доступ %s · ссылка до %s", "\n• %s · access %s · link until %s"), escape(i.Note), daysName(ctx, i.Days), dateName(i.Until))
+		}
+		if s.Access == config.AccessOwner {
+			text += T(ctx, "\n<i>Пока стоит «Только я», ссылки не работают.</i>", "\n<i>While \"Only me\" is on, the links do not work.</i>")
 		}
 	}
 	kb := &Keyboard{Rows: [][]Button{
@@ -287,8 +322,12 @@ func (b *Bot) showPeople(ctx context.Context, chat, msg int64) {
 			label = strconv.FormatInt(p.ID, 10)
 		}
 		id := strconv.FormatInt(p.ID, 10)
-		kb.Rows = append(kb.Rows, []Button{btn("✏️ "+truncRunes(label, 24), "set:edit:"+id), btn("🗑", "set:del:"+id)})
+		kb.Rows = append(kb.Rows, []Button{btn("👤 "+truncRunes(label, 24), "set:edit:"+id), btn("🗑", "set:del:"+id)})
 	}
+	for _, i := range s.Invites {
+		kb.Rows = append(kb.Rows, []Button{btn(T(ctx, "✖️ Отозвать ссылку: ", "✖️ Revoke the link: ")+truncRunes(i.Note, 24), "set:unlink:"+i.ID())})
+	}
+	kb.Rows = append(kb.Rows, []Button{btn(T(ctx, "🔗 Пригласить по ссылке", "🔗 Invite with a link"), "set:invite")})
 	kb.Rows = append(kb.Rows, []Button{btn(T(ctx, "➕ Добавить человека", "➕ Add a person"), "set:add")}, backRow(ctx))
 	b.tg.Edit(ctx, chat, msg, text, kb)
 }
@@ -333,6 +372,7 @@ func (b *Bot) savePerson(ctx context.Context, chat, id int64, note string) {
 	ok := false
 	b.change(func(s *config.Settings) {
 		ok = s.AddPerson(id, note)
+		s.SetTerm(id, 0, time.Now()) // добавил сам: навсегда, срок ставится отдельно
 		if ok && s.Access == config.AccessOwner {
 			s.Access = config.AccessList // adding someone means you want the list on
 		}
@@ -402,6 +442,28 @@ func (b *Bot) settingsInput(ctx context.Context, m *Message) bool {
 			return true
 		}
 		b.savePerson(ctx, chat, id, note)
+		return true
+	}
+	if strings.HasPrefix(what, "invite:") || strings.HasPrefix(what, "rename:") {
+		if urlRe.MatchString(text) { // передумал и кинул ссылку на видео
+			b.setWait(chat, "")
+			return false
+		}
+		note := truncRunes(strings.Join(strings.Fields(text), " "), 60)
+		if note == "" {
+			b.tg.Send(ctx, chat, T(ctx, "Пришли имя текстом: кто это.", "Send the name as text: who it is."), m.MessageID, nil)
+			return true
+		}
+		if strings.HasPrefix(what, "invite:") {
+			b.inviteName(ctx, chat, note)
+			return true
+		}
+		id, _ := strconv.ParseInt(strings.TrimPrefix(what, "rename:"), 10, 64)
+		done(b.change(func(s *config.Settings) { // только подпись: срок доступа не трогаем
+			if _, ok := s.Find(id); ok {
+				s.AddPerson(id, note)
+			}
+		}))
 		return true
 	}
 	switch what {

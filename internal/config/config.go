@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Layout says where things are for one install.
@@ -102,8 +103,9 @@ const (
 
 // Person is someone the owner let in, with the owner's own note about who it is.
 type Person struct {
-	ID   int64  `json:"id"`
-	Note string `json:"note"`
+	ID    int64  `json:"id"`
+	Note  string `json:"note"`
+	Until int64  `json:"until,omitempty"` // до какого времени есть доступ, 0 - навсегда
 }
 
 // Settings are what the owner can change from Telegram (/settings).
@@ -112,7 +114,8 @@ type Settings struct {
 	Owner      int64            `json:"owner"`  // Telegram ID of the owner
 	Access     string           `json:"access"` // owner | list | all
 	People     []Person         `json:"people"`
-	Langs      map[int64]string `json:"langs,omitempty"`   // язык, который человек выбрал сам
+	Langs      map[int64]string `json:"langs,omitempty"` // язык, который человек выбрал сам
+	Invites    []Invite         `json:"invites,omitempty"`
 	Allowed    []int64          `json:"allowed,omitempty"` // old format, moved into People when loaded
 	BotAPIURL  string           `json:"bot_api_url,omitempty"`
 	MaxP       int              `json:"max_p,omitempty"`
@@ -163,7 +166,7 @@ func (s *Settings) Can(id int64) bool {
 	}
 	if s.Access == AccessList {
 		for _, p := range s.People {
-			if p.ID == id {
+			if p.ID == id && p.Active(time.Now()) {
 				return true
 			}
 		}

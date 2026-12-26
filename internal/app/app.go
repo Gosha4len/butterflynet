@@ -309,7 +309,7 @@ func Install(ctx context.Context, l config.Layout, p *Plan, emit func(Event)) (r
 		}
 		s := &config.Settings{Lang: p.Lang, Owner: p.Owner.ID, Access: p.Access, KeepHours: p.Keep}
 		if old, err := config.LoadSettings(l.SettingsFile()); err == nil {
-			s.People, s.MaxP, s.BotAPIURL, s.Langs = old.People, old.MaxP, old.BotAPIURL, old.Langs // a reinstall keeps the people list
+			s.People, s.MaxP, s.BotAPIURL, s.Langs, s.Invites = old.People, old.MaxP, old.BotAPIURL, old.Langs, old.Invites // a reinstall keeps the people list
 		}
 		for _, x := range p.People {
 			s.AddPerson(x.ID, x.Note)
