@@ -219,13 +219,15 @@ func helpText() string {
 		"Я покажу кнопки качества, выбираешь, и я присылаю файл.\n\n"+
 		"Звук: MP3 320 или оригинал без пережатия (лучше источника не бывает).\n"+
 		"Музыка: ссылки Spotify, Apple Music, Deezer, Шазама, Яндекс Музыки. Нахожу этот трек на YouTube или SoundCloud и присылаю MP3 320 с обложкой.\n"+
-		"Можно просто написать название: Скриптонит - Положение.",
+		"Можно просто написать название: Скриптонит - Положение.\n\n"+
+		"Свой файл: пришли видео, аудио, голосовое или кружок. Достану звук в MP3, сделаю голосовое или кружок.",
 		"Send a link: YouTube, Instagram, TikTok, VK Video, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify, Yandex Music.\n"+
 			"The site is not in the list? Send it anyway: I download through yt-dlp, and it knows over a thousand sites.\n"+
 			"I show quality buttons, you pick one, I send the file.\n\n"+
 			"Audio: MP3 320 or the original without re-encoding (nothing beats the source).\n"+
 			"Music: Spotify, Apple Music, Deezer, Shazam, Yandex Music links. I find the track on YouTube or SoundCloud and send an MP3 320 with the cover.\n"+
-			"Or just write the name: Imagine Dragons - Believer.")
+			"Or just write the name: Imagine Dragons - Believer.\n\n"+
+			"Your own file: send a video, audio, voice message or circle. I can extract the sound to MP3, make a voice message or a circle.")
 }
 
 func (b *Bot) handleMessage(ctx context.Context, m *Message) {
@@ -251,12 +253,16 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 		}
 		return
 	}
+	if f, kind := mediaOf(m); f != nil { // свой файл: подпись к нему за ссылку или поиск не считаем
+		b.offerFile(ctx, m, f, kind)
+		return
+	}
 	link := urlRe.FindString(text)
 	if link == "" {
 		// no link: a track name, like "Artist - Title"
 		t, ok := textQuery(text)
 		if !ok {
-			b.tg.Send(ctx, m.Chat.ID, T("Кинь ссылку или название трека 🙂", "Send a link or a track name 🙂"), m.MessageID, nil)
+			b.tg.Send(ctx, m.Chat.ID, T("Кинь ссылку, название трека, видео или аудио 🙂", "Send a link, a track name, a video or audio 🙂"), m.MessageID, nil)
 			return
 		}
 		status, err := b.tg.Send(ctx, m.Chat.ID, T("🔍 Ищу…", "🔍 Searching…"), m.MessageID, nil)

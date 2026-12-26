@@ -36,11 +36,15 @@ type PhotoSize struct {
 	FileSize int64  `json:"file_size"`
 }
 
-// TGFile - аудио или видео в сообщении: только то, что нужно, чтобы забрать его обратно.
+// TGFile - аудио, видео или документ в сообщении: то, что нужно, чтобы забрать его и подписать.
 type TGFile struct {
-	FileID   string `json:"file_id"`
-	FileSize int64  `json:"file_size"`
-	Duration int    `json:"duration"`
+	FileID    string `json:"file_id"`
+	FileSize  int64  `json:"file_size"`
+	Duration  int    `json:"duration"`
+	FileName  string `json:"file_name"`
+	MimeType  string `json:"mime_type"`
+	Title     string `json:"title"`
+	Performer string `json:"performer"`
 }
 
 type SharedUser struct {
@@ -63,6 +67,11 @@ type Message struct {
 	Photo       []PhotoSize  `json:"photo"`
 	Audio       *TGFile      `json:"audio"`
 	Video       *TGFile      `json:"video"`
+	Voice       *TGFile      `json:"voice"`
+	VideoNote   *TGFile      `json:"video_note"`
+	Document    *TGFile      `json:"document"`
+	ReplyTo     *Message     `json:"reply_to_message"`
+	Markup      *Keyboard    `json:"reply_markup"`
 	UsersShared *UsersShared `json:"users_shared"`
 }
 
