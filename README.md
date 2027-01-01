@@ -1,23 +1,27 @@
-# butterflyNET
+<p align="center">
+  <img src="docs/hero-ru.jpg" alt="butterflyNET: кидаешь ссылку, бот присылает файл" width="100%">
+</p>
 
-от GHM (Gosha Help Me) · by gosha_4len
+<p align="center">
+  <b>Русский</b> · <a href="README.en.md">English</a>
+</p>
 
-Свой Telegram-бот, который качает по ссылке: YouTube, Instagram (рилсы, посты, карусели), TikTok, VK Видео, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify, Apple Music, Deezer, Шазам и Яндекс Музыка. Бот работает на твоём компьютере, а кто им пользуется, решаешь ты.
+<p align="center">
+  <a href="https://github.com/Gosha4len/butterflynet/releases/latest"><img src="https://img.shields.io/github/v/release/Gosha4len/butterflynet?label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F&color=6c171b" alt="Последняя версия"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-MIT-5f82cf" alt="Лицензия MIT"></a>
+</p>
 
-Сайта нет в списке? Всё равно кидай ссылку: бот качает через [yt-dlp](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md), а он знает больше тысячи сайтов.
+Telegram-бот, который принадлежит тебе. Он работает на твоём компьютере, качает видео и музыку по ссылке и отвечает только тем, кого ты пустил. Без рекламы, подписок и чужих серверов посередине.
 
-Кидаешь ссылку, бот показывает кнопки качества (720p, 1080p, MP3 320, оригинальный звук), выбираешь, получаешь файл.
+**[Установить](#установка)** · [Что умеет](#что-умеет) · [Позвать своих](#позвать-своих) · [Безопасность](#безопасность) · [Вопросы](#вопросы)
 
-[English below](#english)
-
-> Только для личного использования и тестирования : )
-> Ты сам отвечаешь за то, что и откуда скачиваешь. Соблюдай правила сайтов и авторские права.
+<p align="center">
+  <img src="docs/chat-ru.jpg" alt="Три примера: выбор качества по ссылке, поиск песни по названию, обрезка видео кнопками" width="100%">
+</p>
 
 ## Установка
 
-Нужен Telegram и компьютер, который будет включён, пока ты пользуешься ботом: Linux (подойдёт Raspberry Pi), macOS или Windows.
-
-Версия 0.1: вживую проверена на Linux (Raspberry Pi 5). Для macOS и Windows программа собирается, но живой проверки ещё не было: если что-то не так, напиши в Issues.
+Нужен Telegram и компьютер, который включён, пока ты пользуешься ботом. Подойдёт и Raspberry Pi.
 
 **Linux и macOS**, в терминале:
 
@@ -31,107 +35,121 @@ curl -fsSL https://github.com/Gosha4len/butterflynet/releases/latest/download/in
 irm https://github.com/Gosha4len/butterflynet/releases/latest/download/install.ps1 -OutFile install.ps1; powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Дальше установщик всё объясняет сам:
+Дальше установщик ведёт сам:
 
-1. Выбираешь язык.
-2. Создаёшь бота в @BotFather по подсказкам на экране и вставляешь токен.
-3. Открываешь своего бота и нажимаешь «Старт». Так установщик узнаёт твой Telegram ID, вводить его не нужно.
-4. Выбираешь, кто будет пользоваться ботом: только ты, ты и выбранные люди (каждого подписываешь сам: «Мама», «Серёга с работы») или все.
-5. Установщик скачивает yt-dlp, deno и ffmpeg с их официальных страниц, сверяет контрольные суммы и ставит бота в автозапуск.
+1. Подсказывает, как создать бота в [@BotFather](https://t.me/BotFather), и просит вставить токен.
+2. Узнаёт тебя, когда ты нажмёшь «Старт» в своём боте.
+3. Спрашивает, кому можно пользоваться: только тебе, тебе и своим или всем.
+4. Скачивает всё нужное и включает бота вместе с компьютером.
 
-Этой же командой бот обновляют, меняют токен, смотрят диагностику и удаляют.
+Та же команда потом обновляет бота, меняет токен, показывает, что не так, и удаляет.
 
-## Настройки в самом боте
+> [!NOTE]
+> Вживую бот проверен на Linux (Raspberry Pi 5). Сборки для macOS и Windows есть, но на живых компьютерах их ещё не проверяли. Если что-то не так, напиши в [Issues](https://github.com/Gosha4len/butterflynet/issues).
 
-Хозяин пишет боту `/settings` и меняет кнопками:
+## Что умеет
 
-- имя, описание и аватарку бота;
-- язык (русский или английский);
-- кто пользуется ботом: только ты, ты и список или все. Людей добавляешь кнопкой из контактов или строкой `123456789 Мама`, у каждого своя подпись, чтобы было видно, кто за каким ID;
-- приглашения: «Кто пользуется» → «Пригласить по ссылке». Выбираешь срок доступа (день, неделя, месяц, навсегда), бот даёт карточку со ссылкой, ты её пересылаешь. Там же выбираешь, сколько действует сама ссылка (час, сутки, 3 дня, неделя) и сколько человек по ней войдёт (1, 3, 5, 10). Кто откроет её поздно, увидит, что ссылка уже не действует. Ссылку можно отозвать, а человека убрать или продлить;
-- список людей: у каждого свой номер, по десять на странице. Человека можно найти по номеру, имени или Telegram ID;
-- самое высокое качество видео в кнопках.
+| | |
+|---|---|
+| **Видео** | YouTube, TikTok, VK Видео, Twitch, X, Pinterest и [ещё больше тысячи сайтов](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md). Качество выбираешь кнопкой. Версии с логотипом поверх кадра бот не берёт |
+| **Instagram** | Рилсы, фото и карусели: всё сразу или одну часть по номеру |
+| **Музыка** | Ссылка из Spotify, Apple Music, Deezer, Шазама, Яндекс Музыки или SoundCloud. Придёт MP3 320 с обложкой и подписью |
+| **Поиск словами** | Напиши `imagine dragons believer`, и бот покажет песню и видео на выбор |
+| **Кнопки под видео** | Достать звук, обрезать, сделать кружок или гифку |
+| **Кнопки под треком** | Отправить голосовым, обрезать, поменять название и обложку |
+| **Свои файлы** | Пришли видео, аудио, голосовое или кружок до 20 МБ, и под ним появятся кнопки |
+| **Без сжатия** | Фото и видео можно получить файлом, в оригинале |
 
-@адрес бота Telegram даёт менять только в @BotFather. Бот подскажет, где это.
+## Позвать своих
 
-## Как это устроено
+Напиши боту `/settings` → «Кто пользуется» → «Пригласить по ссылке». Бот сделает красивую карточку, её остаётся переслать.
 
-- Одна программа на Go, без Python и сторонних библиотек в самом боте.
-- Качает [yt-dlp](https://github.com/yt-dlp/yt-dlp). Бот раз в день проверяет его обновления и ставит сам, потому что сайты часто меняются.
-- Музыка: ссылки Spotify, Apple Music, Deezer, Шазама и Яндекс Музыки, треки, альбомы и плейлисты. Бот берёт название, исполнителя, длительность и обложку из открытых данных площадки, ищет трек одновременно на YouTube и SoundCloud и присылает MP3 320 с тегами и обложкой. Аккаунты не нужны.
-- Можно просто написать слова: `Скриптонит положение`. Бот покажет варианты: песню из каталогов Deezer и Apple Music (с правильным названием, длительностью и обложкой) и первые видео с YouTube, если это мем или ролик. Или поделись треком из приложения Шазам.
-- Instagram: видео, фото и карусели. Из карусели можно взять всё или одну часть по номеру. Закрытые аккаунты бот не качает: он не входит в аккаунты.
-- Фото и видео бот присылает так, как выберешь: обычно, со сжатием Telegram, или файлом, в оригинале.
-- В поиске по словам можно листать YouTube вперёд и назад, а кнопка «🔎 Искать в TikTok» открывает поиск ТикТока по тем же словам: нашёл там, кинул ссылку боту.
-- Под файлами есть кнопки. Видео: «🎵 Достать звук», «✂️ Обрезать», «⭕ Кружком» и «🎞 Гифкой». Трек: «🎙 Голосовым», «✂️ Обрезать» и «✏️ Название и обложка».
-- Для обрезки и гифки пишешь начало и конец: `0:45 1:15`. Гифка бывает до 30 секунд, кружок до минуты.
-- Можно прислать свой файл до 20 МБ: видео, аудио, голосовое или кружок. Под ним появятся те же кнопки.
-- Скачанные файлы больше 20 МБ бот может хранить на компьютере, чтобы кнопки работали и под ними: час, 12 часов, сутки, неделю, свой срок или совсем не хранить. Срок спросит установщик, потом он меняется в `/settings`. Копии занимают не больше 5 ГБ и удаляются сами.
-- Язык у каждого свой: бот смотрит на язык Telegram у человека и отвечает по-русски или по-английски. Поменять можно командой `/language`.
-- Версии с логотипом поверх кадра (например, TikTok) бот не берёт.
-- Пока файл качается, его можно отменить кнопкой.
-- Когда выходит новая версия butterflyNET, бот один раз пишет хозяину, как обновиться. Кнопка «Понятно» убирает напоминание до следующей версии. Обновление трогает только то, что изменилось, а настройки остаются.
-- Если трек не нашёлся нигде, бот так и скажет и даст кнопку, чтобы открыть его на исходной площадке.
-- Ссылку, скопированную из поиска Яндекса или Google, бот разворачивает сам: если внутри YouTube или другой сайт, качает оттуда.
-- Яндекс Музыка открывается только в России и некоторых странах СНГ. Из других стран бот честно скажет, что она недоступна.
-- Telegram пускает от бота файлы до 50 МБ. Если файл больше, бот предложит качество пониже.
+- **Доступ:** на день, неделю, месяц или навсегда.
+- **Ссылка:** живёт час, сутки, 3 дня или неделю.
+- **Места:** по одной ссылке войдут 1, 3, 5 или 10 человек.
+
+О каждом входе бот напишет тебе. Опоздавшему ответит, что ссылка уже не действует. Доступ можно продлить или забрать в любой момент.
+
+Каждому бот отвечает на его языке, по-русски или по-английски. Поменять: `/language`.
 
 ## Безопасность
 
-- Токен хранится только на твоём компьютере, файл доступен только системе и боту. Бот не пишет токен в журнал.
-- В режимах «только я» и «я и список» бот молча не замечает чужих. Настройки меняет только хозяин в любом режиме.
-- yt-dlp, deno и ffmpeg скачиваются только с официальных страниц релизов, каждая программа сверяется с контрольной суммой из того же релиза.
-- На Linux бот работает от отдельного пользователя без прав, в песочнице systemd, и не может ходить в домашнюю сеть, только в интернет.
-- Никаких серверов автора: всё общение идёт напрямую между твоим компьютером, Telegram и сайтами.
+- **Токен остаётся у тебя.** Он лежит только на твоём компьютере и не попадает в журнал.
+- **Чужих бот не замечает.** Настройки меняет только хозяин, даже если бот открыт для всех.
+- **Серверов автора нет.** Бот общается напрямую с Telegram и сайтами.
+- **Программы проверяются.** yt-dlp, deno и ffmpeg берутся с официальных страниц, контрольные суммы сверяются.
+- **На Linux бот заперт.** Он работает от отдельного пользователя и не может ходить в твою домашнюю сеть.
 
-## Где что лежит
+## Вопросы
+
+<details>
+<summary><b>Какого размера файлы он присылает?</b></summary>
+
+До 50 МБ, так решил Telegram. Если видео больше, бот предложит качество пониже.
+
+</details>
+
+<details>
+<summary><b>Почему под большим файлом нет кнопок?</b></summary>
+
+Telegram отдаёт боту обратно только файлы до 20 МБ. Чтобы кнопки работали и под большими, включи `/settings` → «Хранение файлов»: бот будет держать копии на твоём компьютере столько, сколько скажешь, до 30 дней. Они займут не больше 5 ГБ и удалятся сами.
+
+</details>
+
+<details>
+<summary><b>Откуда берётся музыка из Spotify и других?</b></summary>
+
+Бот узнаёт по ссылке название, исполнителя и длительность, а потом ищет этот трек на YouTube и SoundCloud. Аккаунты не нужны. Если трека нигде нет, бот так и скажет. Из Apple Music читаются треки и альбомы, плейлисты нет. Яндекс Музыка открывается только в России и некоторых странах СНГ.
+
+</details>
+
+<details>
+<summary><b>Скачает ли он из закрытого аккаунта?</b></summary>
+
+Нет. Бот не входит в аккаунты и видит только то, что открыто всем.
+
+</details>
+
+<details>
+<summary><b>Как обновиться?</b></summary>
+
+Запусти команду установки ещё раз и выбери «Обновить». Настройки и список людей останутся. Когда выйдет новая версия, бот сам напишет хозяину. yt-dlp он проверяет раз в день и обновляет без тебя.
+
+</details>
+
+<details>
+<summary><b>Система пишет, что разработчик неизвестен</b></summary>
+
+Так бывает на Windows и macOS: платной подписи у проекта нет. Установщик сверяет контрольную сумму, а весь код открыт.
+
+</details>
+
+<details>
+<summary><b>Где он хранит файлы и настройки?</b></summary>
 
 | Система | Программа и настройки | Автозапуск |
 |---|---|---|
 | Linux | `/opt/butterflynet`, `/etc/butterflynet`, `/var/lib/butterflynet` | systemd, `butterflynet.service` |
-| macOS | `~/Library/Application Support/butterflyNET` | LaunchAgent, работает, пока ты вошёл в систему |
-| Windows | `C:\ProgramData\butterflyNET` | Планировщик заданий, задача `butterflyNET`, при включении компьютера |
+| macOS | `~/Library/Application Support/butterflyNET` | LaunchAgent, пока ты вошёл в систему |
+| Windows | `C:\ProgramData\butterflyNET` | Планировщик заданий, задача `butterflyNET` |
 
-На Windows и macOS система может предупредить, что программа от неизвестного разработчика: у проекта нет платной подписи. Установщик проверяет контрольную сумму, а исходный код открыт.
+</details>
 
-## Сборка
+<details>
+<summary><b>Как собрать самому?</b></summary>
+
+Нужен Go. Номер версии подставь свой.
 
 ```bash
 go test ./...
-scripts/release.sh v0.1.0
+scripts/release.sh vX.Y.Z
 ```
+
+</details>
 
 ---
 
-## English
+Только для личного использования и тестирования : )
+Ты сам отвечаешь за то, что и откуда скачиваешь. Соблюдай правила сайтов и авторские права.
 
-Your own Telegram bot that downloads by link: YouTube, Instagram (reels, posts, carousels), TikTok, VK Video, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify, Apple Music, Deezer, Shazam and Yandex Music, plus over a thousand more sites through yt-dlp. It runs on your computer, and you decide who may use it: only you, you and a list of people with your own notes, or everyone.
-
-> For personal use and testing only : )
-> You are responsible for what you download and from where. Respect site rules and copyright.
-
-Version 0.1 is tested live on Linux (Raspberry Pi 5). It builds for macOS and Windows, but those are not tested live yet: if something goes wrong, open an issue.
-
-**Linux and macOS:**
-
-```bash
-curl -fsSL https://github.com/Gosha4len/butterflynet/releases/latest/download/install.sh -o install.sh && sh install.sh
-```
-
-**Windows**, PowerShell as administrator:
-
-```powershell
-irm https://github.com/Gosha4len/butterflynet/releases/latest/download/install.ps1 -OutFile install.ps1; powershell -ExecutionPolicy Bypass -File .\install.ps1
-```
-
-The installer walks you through making the bot in @BotFather, finds your Telegram ID when you tap Start in your new bot, downloads yt-dlp, deno and ffmpeg from their official release pages with checksum checks, and starts the bot with the computer. Run the same command again to update, change the token, see diagnostics or remove it.
-
-The owner changes the bot name, description, avatar, language, who may use it and video quality from Telegram with `/settings`.
-
-Plain words without a link (`Love options bestie`) give a list: the song from the Deezer and Apple Music catalogs, and the first YouTube videos in case it is a meme or a clip. Instagram photos and carousels work too (all parts or one by number). Photos and videos come compressed or as original files, as you choose. Search results can be paged back and forth, and a "Search TikTok" button opens TikTok search for the same words. Files come with buttons. Video: get the sound, cut, send as a circle or a GIF. Track: send as a voice message, cut, change the title and the cover. To cut, write the start and the end: `0:45 1:15`. You can also send the bot your own video, audio, voice message or circle, up to 20 MB, and use the same buttons. Downloaded files over 20 MB can stay on your computer for a time you choose (or not at all), so their buttons work too; copies take 5 GB at most and are deleted by themselves. Everyone gets their own language, Russian or English, taken from their Telegram; `/language` changes it. The owner can invite people with a link: `/settings` → Who may use it → Invite with a link. A link lets in one person, works for 24 hours, can be revoked, and the access can end after a day, a week or a month. Watermarked copies are never picked. A download can be cancelled with a button. When a new butterflyNET is out, the owner gets one message on how to update; an update touches only what changed.
-
-License: MIT.
-
----
-
-butterflyNET · GHM (Gosha Help Me) · by gosha_4len
+<p align="center"><sub>butterflyNET · GHM (Gosha Help Me) · by gosha_4len · <a href="LICENSE">MIT</a></sub></p>
