@@ -62,7 +62,7 @@ Later the same command updates the bot, changes the token, shows what is wrong a
 
 ## Invite your people
 
-Send the bot `/settings` → Who may use it → Invite with a link. The bot makes a card, you forward it.
+Send the bot `/settings` → Who may use it → Invite with a link. The bot asks if you invite one person or a whole group, makes a card, and you forward it.
 
 - **Access:** for a day, a week, a month or forever.
 - **The link:** works for an hour, 24 hours, 3 days or a week.

@@ -66,21 +66,27 @@ func TestInviteFlow(t *testing.T) {
 		})
 	}
 	codeRe := regexp.MustCompile(`https://t\.me/test_bot\?start=([A-Z2-7]{26})`)
-	link := "24:1"
+	hours, people := "24", "1"
 	live := func() []config.Invite { s := b.snapshot(); return s.LiveInvites(time.Now()) }
 	late := func(id int64, code string) bool {
 		return strings.Contains(say(id, "/start "+code), "уже не действует")
 	}
 	invite := func(days string) string {
 		t.Helper()
-		tap(1, "set:invite")
+		if got := tap(1, "set:invite"); !strings.Contains(got, "set:invite:p1") || !strings.Contains(got, "set:invite:many") || b.waiting(1) != "" {
+			t.Fatalf("one or several must be the first question: %s", got)
+		}
+		if got := tap(1, "set:invite:many"); !strings.Contains(got, "set:invite:p3") || strings.Contains(got, "set:invite:p1\"") {
+			t.Fatalf("how many: %s", got)
+		}
+		tap(1, "set:invite:p"+people)
 		if got := say(1, "Аня"); !strings.Contains(got, "set:invite:7") {
 			t.Fatalf("no choice of time: %s", got)
 		}
-		if got := tap(1, "set:invite:"+days); !strings.Contains(got, "✅ сутки") || !strings.Contains(got, "✅ 1 человек") {
+		if got := tap(1, "set:invite:"+days); !strings.Contains(got, "✅ сутки") {
 			t.Fatalf("no choice for the link: %s", got)
 		}
-		got := tap(1, "set:invite:"+days+":"+link+":go")
+		got := tap(1, "set:invite:"+days+":"+hours+":go")
 		m := codeRe.FindStringSubmatch(got)
 		if m == nil || !strings.Contains(got, "sendPhoto") {
 			t.Fatalf("no card with a link: %.600s", got)
@@ -200,7 +206,7 @@ func TestInviteFlow(t *testing.T) {
 		t.Errorf("reload: %v %+v", err, l)
 	}
 	// ссылка на троих: один человек занимает одно место, четвёртый опоздал
-	link = "168:3"
+	hours, people = "168", "3"
 	code = invite("7")
 	for _, id := range []int64{80, 80, 81} {
 		say(id, "/start "+code)
@@ -222,7 +228,7 @@ func TestInviteFlow(t *testing.T) {
 		t.Errorf("many people need their own names: %q", p.Note)
 	}
 	// хозяин передумал и кинул видео
-	tap(1, "set:invite")
+	tap(1, "set:invite:p1")
 	took(func() {
 		if b.settingsInput(ctx, &Message{Chat: Chat{ID: 1}, Text: "https://youtu.be/x"}) || b.waiting(1) != "" {
 			t.Error("a link must not become a name")

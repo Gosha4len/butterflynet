@@ -144,7 +144,7 @@ func TestContactButtonGoes(t *testing.T) {
 // Передумал отвечать и кинул другое: ссылка не должна стать именем бота или подписью.
 func TestOldQuestionForgotten(t *testing.T) {
 	t.Parallel()
-	for _, q := range []string{"set:name", "set:photo", "set:keep:own", "set:note:5", "set:find", "set:invite", "set:add"} {
+	for _, q := range []string{"set:name", "set:photo", "set:keep:own", "set:note:5", "set:find", "set:invite:p1", "set:invite:p3", "set:add"} {
 		_, b, tap, _ := newSim(t)
 		tap(q)
 		if b.waiting(1) == "" {
@@ -180,11 +180,8 @@ func TestEverySettingsButton(t *testing.T) {
 		c.mu.Unlock()
 		for _, d := range todo {
 			done[d], more = true, true
-			if strings.HasPrefix(d, "set:invite:") && !strings.HasPrefix(d, "set:invite:7") && !strings.HasPrefix(d, "set:invite:0:24:1") {
-				continue // остальные сроки устроены так же
-			}
-			if strings.HasPrefix(d, "set:invite:") { // ждёт имя
-				tap("set:invite")
+			if strings.HasPrefix(d, "set:invite:") && d[11] >= '0' && d[11] <= '9' { // сроки: сначала нужна подпись
+				tap("set:invite:p3")
 				say(Message{Text: "Аня"})
 			}
 			calls, answers := c.calls, c.answers
@@ -198,7 +195,7 @@ func TestEverySettingsButton(t *testing.T) {
 			if c.pick && d != "set:add" {
 				t.Errorf("%s: the contact button is still there", d)
 			}
-			if d == "set:invite" {
+			if strings.HasPrefix(d, "set:invite:p") {
 				say(Message{Text: "Аня"})
 			}
 		}

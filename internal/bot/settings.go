@@ -228,20 +228,29 @@ func (b *Bot) settingsButton(ctx context.Context, cq *CallbackQuery, args []stri
 	case "add":
 		b.askPerson(ctx, chat)
 	case "invite":
+		if arg(1) == "many" {
+			b.inviteMany(ctx, chat, msg)
+			return
+		}
+		if n, ok := strings.CutPrefix(arg(1), "p"); ok {
+			if people, err := strconv.Atoi(n); err == nil && slices.Contains(config.LinkPeople, people) {
+				b.inviteAskName(ctx, chat, msg, people)
+				return
+			}
+		}
 		days, err := strconv.Atoi(arg(1))
 		if err != nil || !slices.Contains(config.AccessDays, days) {
 			b.askInvite(ctx, chat, msg)
 			return
 		}
 		hours, _ := strconv.Atoi(arg(2))
-		people, _ := strconv.Atoi(arg(3))
-		if !slices.Contains(config.LinkHours, hours) || !slices.Contains(config.LinkPeople, people) {
-			hours, people = 24, 1
+		if !slices.Contains(config.LinkHours, hours) {
+			hours = 24
 		}
-		if arg(4) == "go" {
-			b.makeInvite(ctx, chat, msg, days, hours, people)
+		if arg(3) == "go" {
+			b.makeInvite(ctx, chat, msg, days, hours)
 		} else {
-			b.inviteLink(ctx, chat, msg, days, hours, people)
+			b.inviteLink(ctx, chat, msg, days, hours)
 		}
 	case "unlink":
 		b.change(func(s *config.Settings) { s.RevokeInvite(arg(1), time.Now()) })

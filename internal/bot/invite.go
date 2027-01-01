@@ -176,55 +176,96 @@ func (b *Bot) expired(ctx context.Context, m *Message) {
 	}
 }
 
-// askInvite: шаг первый, для кого ссылка.
-func (b *Bot) askInvite(ctx context.Context, chat, msg int64) {
-	b.setWait(chat, "invite:")
-	b.tg.Edit(ctx, chat, msg, T(ctx, "Для кого приглашение? Напиши имя, чтобы потом знать, кто это. Например: Аня", "Who is the invite for? Write a name so you know later who it is. Like: Anna"),
-		&Keyboard{Rows: [][]Button{peopleRow(ctx)}})
+// Шаги приглашения: одного или нескольких, сколько человек, как подписать, срок доступа, срок ссылки, карточка.
+// Число людей и подпись бот держит в ожидании как «invite:3:Команда А», сроки лежат в кнопках.
+
+func inviteBack(ctx context.Context, data string) []Button {
+	return []Button{btn(T(ctx, "⬅️ Назад", "⬅️ Back"), data)}
 }
 
-// inviteName: шаг второй, на сколько дать доступ.
+// inviteWait: что уже выбрано. ok - есть и число людей, и подпись.
+func (b *Bot) inviteWait(chat int64) (people int, note string, ok bool) {
+	rest, ok := strings.CutPrefix(b.waiting(chat), "invite:")
+	n, note, _ := strings.Cut(rest, ":")
+	people, err := strconv.Atoi(n)
+	return people, note, ok && err == nil && note != ""
+}
+
+// askInvite: первый вопрос, одного человека зовём или нескольких.
+func (b *Bot) askInvite(ctx context.Context, chat, msg int64) {
+	b.setWait(chat, "")
+	b.tg.Edit(ctx, chat, msg, T(ctx, "<b>Кого пригласить?</b>\n\n👤 <b>Одного человека</b>: ссылка сработает один раз.\n👥 <b>Несколько человек</b>: одна ссылка на всю компанию.",
+		"<b>Who to invite?</b>\n\n👤 <b>One person</b>: the link works once.\n👥 <b>Several people</b>: one link for the whole group."),
+		&Keyboard{Rows: [][]Button{{btn(T(ctx, "👤 Одного человека", "👤 One person"), "set:invite:p1")},
+			{btn(T(ctx, "👥 Несколько человек", "👥 Several people"), "set:invite:many")}, peopleRow(ctx)}})
+}
+
+func (b *Bot) inviteMany(ctx context.Context, chat, msg int64) {
+	b.setWait(chat, "")
+	var row []Button
+	for _, n := range config.LinkPeople {
+		if n > 1 {
+			row = append(row, btn(strconv.Itoa(n), "set:invite:p"+strconv.Itoa(n)))
+		}
+	}
+	b.tg.Edit(ctx, chat, msg, T(ctx, "Сколько человек сможет войти по этой ссылке?", "How many people can come in with this link?"),
+		&Keyboard{Rows: [][]Button{row, inviteBack(ctx, "set:invite")}})
+}
+
+// inviteAskName: как подписать человека или компанию.
+func (b *Bot) inviteAskName(ctx context.Context, chat, msg int64, people int) {
+	b.setWait(chat, "invite:"+strconv.Itoa(people)+":")
+	text, back := T(ctx, "Напиши, кто это. Например: Аня\n\nПодпись видишь только ты, чтобы потом не запутаться в списке.",
+		"Write who it is. Like: Anna\n\nOnly you see this note, so you do not get lost in the list."), "set:invite"
+	if people > 1 {
+		text, back = T(ctx, "Напиши, как назвать эту компанию. Например: Команда А\n\nНазвание видишь только ты. В списке к нему добавится имя каждого из Telegram.",
+			"Write a name for this group. Like: Team A\n\nOnly you see it. In the list it comes with everyone's name from Telegram."), "set:invite:many"
+	}
+	b.tg.Edit(ctx, chat, msg, text, &Keyboard{Rows: [][]Button{inviteBack(ctx, back)}})
+}
+
+// inviteName: подпись получена, теперь на сколько дать доступ.
 func (b *Bot) inviteName(ctx context.Context, chat int64, note string) {
-	b.setWait(chat, "invite:"+note)
-	text := fmt.Sprintf(T(ctx, "<b>%s</b>: на сколько дать доступ? Срок пойдёт с момента входа.", "<b>%s</b>: how long to give access? The time starts when they come in."), escape(note))
+	rest := strings.TrimPrefix(b.waiting(chat), "invite:")
+	n, _, _ := strings.Cut(rest, ":")
+	people, _ := strconv.Atoi(n)
+	people = max(people, 1)
+	b.setWait(chat, "invite:"+strconv.Itoa(people)+":"+note)
+	text := fmt.Sprintf(T(ctx, "<b>%s</b> · %s\n\nНа сколько дать доступ к боту? Срок пойдёт с момента входа.", "<b>%s</b> · %s\n\nHow long may they use the bot? The time starts when they come in."),
+		escape(note), peopleCount(ctx, people))
 	if b.snapshot().Access == config.AccessOwner {
 		text += T(ctx, "\n\nСейчас бот отвечает только тебе. Вместе со ссылкой включу «Я и список».", "\n\nNow the bot answers only you. Together with the link I will turn on \"Me and the list\".")
 	}
-	b.tg.Send(ctx, chat, text, 0, &Keyboard{Rows: append(daysRows(ctx, "set:invite:"), peopleRow(ctx))})
+	b.tg.Send(ctx, chat, text, 0, &Keyboard{Rows: append(daysRows(ctx, "set:invite:"), inviteBack(ctx, "set:invite:p"+strconv.Itoa(people)))})
 }
 
-// inviteLink: шаг третий, сколько живёт сама ссылка и на сколько она человек. Выбор хранится в кнопках.
-func (b *Bot) inviteLink(ctx context.Context, chat, msg int64, days, hours, people int) {
-	note, ok := strings.CutPrefix(b.waiting(chat), "invite:")
-	if !ok || note == "" {
+// inviteLink: сколько живёт сама ссылка.
+func (b *Bot) inviteLink(ctx context.Context, chat, msg int64, days, hours int) {
+	people, note, ok := b.inviteWait(chat)
+	if !ok { // бот перезапускался или нажали старую кнопку
 		b.askInvite(ctx, chat, msg)
 		return
 	}
-	data := func(h, p int) string { return fmt.Sprintf("set:invite:%d:%d:%d", days, h, p) }
-	pick := func(on bool, text, data string) Button {
-		if on {
+	data := func(h int) string { return fmt.Sprintf("set:invite:%d:%d", days, h) }
+	var life []Button
+	for _, h := range config.LinkHours {
+		text := hoursName(ctx, h)
+		if h == hours {
 			text = "✅ " + text
 		}
-		return btn(text, data)
+		life = append(life, btn(text, data(h)))
 	}
-	var life, count []Button
-	for _, h := range config.LinkHours {
-		life = append(life, pick(h == hours, hoursName(ctx, h), data(h, people)))
-	}
-	for _, p := range config.LinkPeople {
-		count = append(count, pick(p == people, peopleCount(ctx, p), data(hours, p)))
-	}
-	b.tg.Edit(ctx, chat, msg, fmt.Sprintf(T(ctx, "<b>%s</b>, доступ %s.\n\nСколько действует ссылка: <b>%s</b>\nСколько человек по ней войдёт: <b>%s</b>\n\nНажми, что поменять, потом «Создать ссылку».",
-		"<b>%s</b>, access %s.\n\nThe link works for: <b>%s</b>\nIt lets in: <b>%s</b>\n\nTap what to change, then \"Create the link\"."),
-		escape(note), daysName(ctx, days), hoursName(ctx, hours), peopleCount(ctx, people)),
-		&Keyboard{Rows: [][]Button{life[:2], life[2:], count[:2], count[2:],
-			{btn(T(ctx, "🔗 Создать ссылку", "🔗 Create the link"), data(hours, people)+":go")}, peopleRow(ctx)}})
+	b.tg.Edit(ctx, chat, msg, fmt.Sprintf(T(ctx, "<b>%s</b> · %s · доступ %s\n\nСколько будет действовать сама ссылка? Кто не успеет, по ней уже не войдёт.",
+		"<b>%s</b> · %s · access %s\n\nHow long should the link itself work? Whoever is late will not get in."),
+		escape(note), peopleCount(ctx, people), daysName(ctx, days)),
+		&Keyboard{Rows: [][]Button{life[:2], life[2:],
+			{btn(T(ctx, "🔗 Создать ссылку", "🔗 Create the link"), data(hours)+":go")}, peopleRow(ctx)}})
 }
 
-// makeInvite: шаг четвёртый, карточка со ссылкой, которую хозяин пересылает.
-func (b *Bot) makeInvite(ctx context.Context, chat, msg int64, days, hours, people int) {
-	note, ok := strings.CutPrefix(b.waiting(chat), "invite:")
-	if !ok || note == "" { // бот перезапускался или нажали старую кнопку
+// makeInvite: последний шаг, карточка со ссылкой, которую хозяин пересылает.
+func (b *Bot) makeInvite(ctx context.Context, chat, msg int64, days, hours int) {
+	people, note, ok := b.inviteWait(chat)
+	if !ok { // бот перезапускался или нажали старую кнопку
 		b.askInvite(ctx, chat, msg)
 		return
 	}
@@ -232,7 +273,7 @@ func (b *Bot) makeInvite(ctx context.Context, chat, msg int64, days, hours, peop
 		Username string `json:"username"`
 	}
 	if err := b.tg.Call(ctx, "getMe", nil, &me); err != nil || me.Username == "" {
-		b.tg.Edit(ctx, chat, msg, T(ctx, "❌ Telegram сейчас не отвечает, попробуй ещё раз.", "❌ Telegram does not answer now, try again."), &Keyboard{Rows: [][]Button{{btn(T(ctx, "🔗 Создать ссылку", "🔗 Create the link"), fmt.Sprintf("set:invite:%d:%d:%d:go", days, hours, people))}, peopleRow(ctx)}})
+		b.tg.Edit(ctx, chat, msg, T(ctx, "❌ Telegram сейчас не отвечает, попробуй ещё раз.", "❌ Telegram does not answer now, try again."), &Keyboard{Rows: [][]Button{{btn(T(ctx, "🔗 Создать ссылку", "🔗 Create the link"), fmt.Sprintf("set:invite:%d:%d:go", days, hours))}, peopleRow(ctx)}})
 		return
 	}
 	b.setWait(chat, "")
