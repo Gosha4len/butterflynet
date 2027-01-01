@@ -122,7 +122,7 @@ func TestNoWatermark(t *testing.T) {
 		{FormatID: "download", Width: 1080, Height: 1920, VCodec: "h264", TBR: 9000, Note: "watermarked"},
 		{FormatID: "play", Width: 720, Height: 1280, VCodec: "h264", TBR: 2000},
 	}
-	for _, c := range videoChoices(fs, 1080) {
+	for _, c := range videoChoices(fs, 1080, 0) {
 		if strings.Contains(c.Fmt, "download") {
 			t.Fatalf("watermarked format chosen: %+v", c)
 		}

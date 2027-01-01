@@ -636,7 +636,15 @@ func (b *Bot) runJob(parent context.Context, chat, status int64, pr *Probe, ch C
 		}
 	}
 	b.tg.Edit(ctx, chat, status, T(ctx, "📤 Отправляю…", "📤 Sending…"), nil)
-	skipped, err := b.sendItems(ctx, chat, items)
+	items, skipped, err := b.sendBig(ctx, chat, status, items, stopKB)
+	if cancelled() {
+		return
+	}
+	if err == nil && len(items) > 0 {
+		var more []string
+		more, err = b.sendItems(ctx, chat, items)
+		skipped = append(skipped, more...)
+	}
 	if err != nil {
 		b.fail(ctx, chat, status, "send", err)
 		return

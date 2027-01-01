@@ -85,7 +85,7 @@ Everyone is answered in their own language, English or Russian. To change it: `/
 <details>
 <summary><b>How big can the files be?</b></summary>
 
-Up to 50 MB, that is Telegram's limit. If a video is bigger, the bot suggests a lower quality.
+Up to 50 MB in one file, that is Telegram's limit. The size is right on the buttons. Anything bigger is marked with ✂️: the bot cuts the video and sends it in parts, with no quality loss. Up to 20 parts, about 1 GB.
 
 </details>
 

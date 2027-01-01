@@ -24,7 +24,8 @@ func TestVideoChoices(t *testing.T) {
 		{FormatID: "v240", Width: 426, Height: 240, VCodec: "avc1", ACodec: "none"},
 		{FormatID: "v2160", Width: 3840, Height: 2160, VCodec: "vp9", ACodec: "none"}, // выше потолка
 	}
-	ch := videoChoices(formats, 1080)
+	ch := videoChoices(formats, 1080, 0)
+	ch = fitChoices(context.Background(), ch, 50<<20)
 	if len(ch) != maxButtons {
 		t.Fatalf("кнопок %d, ждали %d: %+v", len(ch), maxButtons, ch)
 	}
@@ -44,7 +45,7 @@ func TestVideoChoices(t *testing.T) {
 
 func TestVerticalReel(t *testing.T) {
 	// рилс 1080×1920 - это «1080p», а не 1920
-	ch := videoChoices([]ytFormat{{FormatID: "r", Width: 1080, Height: 1920, VCodec: "avc1", ACodec: "aac"}}, 1080)
+	ch := videoChoices([]ytFormat{{FormatID: "r", Width: 1080, Height: 1920, VCodec: "avc1", ACodec: "aac"}}, 1080, 0)
 	if len(ch) != 1 || ch[0].Label != "🎬 1080p" {
 		t.Fatalf("%+v", ch)
 	}
@@ -54,7 +55,7 @@ func TestOnlyAboveCap(t *testing.T) {
 	ch := videoChoices([]ytFormat{
 		{FormatID: "big", Width: 3840, Height: 2160, VCodec: "vp9"},
 		{FormatID: "mid", Width: 2560, Height: 1440, VCodec: "vp9"},
-	}, 1080)
+	}, 1080, 0)
 	if len(ch) != 1 || !strings.HasPrefix(ch[0].Fmt, "mid") {
 		t.Fatalf("ждали самый маленький из доступных: %+v", ch)
 	}
@@ -62,19 +63,19 @@ func TestOnlyAboveCap(t *testing.T) {
 
 func TestMakeProbe(t *testing.T) {
 	audio := &ytInfo{Title: "трек", Formats: []ytFormat{{FormatID: "a", VCodec: "none", ACodec: "opus"}}}
-	if p := makeProbe(context.Background(), "u", audio, 1080); len(p.Choices) != 2 || p.Choices[0].Mode != "mp3" || p.Choices[1].Mode != "orig" {
+	if p := makeProbe(context.Background(), "u", audio, 1080, 50<<20); len(p.Choices) != 2 || p.Choices[0].Mode != "mp3" || p.Choices[1].Mode != "orig" {
 		t.Errorf("звук: %+v", p.Choices)
 	}
 	img := &ytInfo{Title: "пин", Ext: "jpg"}
-	if p := makeProbe(context.Background(), "u", img, 1080); len(p.Choices) != 1 || p.Choices[0].Mode != "best" {
+	if p := makeProbe(context.Background(), "u", img, 1080, 50<<20); len(p.Choices) != 1 || p.Choices[0].Mode != "best" {
 		t.Errorf("картинка: %+v", p.Choices)
 	}
 	car := &ytInfo{Type: "playlist", Entries: []*ytInfo{{ID: "1"}, nil, {ID: "2"}, {ID: "3"}}}
-	if p := makeProbe(context.Background(), "u", car, 1080); len(p.Choices) != 1 || p.Choices[0].Label != "📥 Всё (3)" {
+	if p := makeProbe(context.Background(), "u", car, 1080, 50<<20); len(p.Choices) != 1 || p.Choices[0].Label != "📥 Всё (3)" {
 		t.Errorf("карусель: %+v", p.Choices)
 	}
 	one := &ytInfo{Type: "playlist", Entries: []*ytInfo{{Formats: []ytFormat{{FormatID: "v", Width: 720, Height: 1280, VCodec: "avc1"}}}}}
-	if p := makeProbe(context.Background(), "u", one, 1080); p.Choices[0].Label != "🎬 720p" || p.Choices[len(p.Choices)-1].Mode != "mp3" {
+	if p := makeProbe(context.Background(), "u", one, 1080, 50<<20); p.Choices[0].Label != "🎬 720p" || p.Choices[len(p.Choices)-1].Mode != "mp3" {
 		t.Errorf("карусель из одного видео: %+v", p.Choices)
 	}
 }

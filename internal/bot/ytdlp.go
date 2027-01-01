@@ -30,6 +30,7 @@ type Choice struct {
 	Label string // текст кнопки
 	Mode  string // video | mp3 | orig | best | spotify | insta
 	Fmt   string // строка формата yt-dlp (для video), номер части (для insta)
+	Size  int64  // примерный размер в байтах, 0 - неизвестен
 
 	How    bool // уже спросили, как отправить
 	AsFile bool // фото и видео - документом: Telegram их не пережимает
@@ -89,6 +90,8 @@ type ytFormat struct {
 	ACodec   string  `json:"acodec"`
 	TBR      float64 `json:"tbr"`
 	Note     string  `json:"format_note"`
+	Size     float64 `json:"filesize"`
+	SizeAbt  float64 `json:"filesize_approx"`
 }
 
 // watermarked: TikTok и похожие сайты иногда отдают ещё и версию с логотипом поверх кадра,
@@ -172,7 +175,8 @@ func better(a, b ytFormat) bool {
 	return a.TBR > b.TBR
 }
 
-func videoChoices(formats []ytFormat, maxP int) []Choice {
+// videoChoices: по кнопке на каждое качество, от большего к меньшему. Сколько из них показать, решает fitChoices.
+func videoChoices(formats []ytFormat, maxP int, dur float64) []Choice {
 	var video []ytFormat
 	for _, f := range formats {
 		if f.VCodec != "none" && pOf(f) > 0 && f.FormatID != "" && !watermarked(f) {
@@ -209,17 +213,19 @@ func videoChoices(formats []ytFormat, maxP int) []Choice {
 		keys = append(keys, k)
 	}
 	sort.Sort(sort.Reverse(sort.IntSlice(keys)))
-	if len(keys) > maxButtons {
-		keys = keys[:maxButtons]
-	}
+	sound := audioSize(formats, dur)
 	out := make([]Choice, 0, len(keys))
 	for _, s := range keys {
 		f := best[s]
+		size := sizeOf(f, dur)
 		fmtStr := f.FormatID + "/" + f.FormatID + "+bestaudio"
 		if f.ACodec == "none" {
 			fmtStr = fmt.Sprintf("%[1]s+bestaudio[ext=m4a]/%[1]s+bestaudio/%[1]s", f.FormatID)
+			if size > 0 {
+				size += sound
+			}
 		}
-		out = append(out, Choice{Label: fmt.Sprintf("🎬 %dp", s), Mode: "video", Fmt: fmtStr})
+		out = append(out, Choice{Label: fmt.Sprintf("🎬 %dp", s), Mode: "video", Fmt: fmtStr, Size: size})
 	}
 	return out
 }
@@ -370,7 +376,7 @@ func (b *Bot) probe(ctx context.Context, link string) (*Probe, error) {
 		if err := json.Unmarshal(out.Bytes(), &info); err != nil {
 			return nil, fmt.Errorf("yt-dlp answer: %w", err)
 		}
-		return makeProbe(ctx, link, &info, b.cfg.MaxP), nil
+		return makeProbe(ctx, link, &info, b.cfg.MaxP, b.cfg.Limit), nil
 	}
 	if len(insta) > 0 { // yt-dlp упёрся (Инста часто просит войти), видео есть на странице поста
 		return instaProbe(ctx, link, insta, owner, b.cfg.MaxItems), nil
@@ -378,7 +384,7 @@ func (b *Bot) probe(ctx context.Context, link string) (*Probe, error) {
 	return nil, &Failed{reason(ctx, lastErr)}
 }
 
-func makeProbe(ctx context.Context, link string, info *ytInfo, maxP int) *Probe {
+func makeProbe(ctx context.Context, link string, info *ytInfo, maxP int, limit int64) *Probe {
 	var entries []*ytInfo
 	for _, e := range info.Entries {
 		if e != nil {
@@ -400,16 +406,21 @@ func makeProbe(ctx context.Context, link string, info *ytInfo, maxP int) *Probe 
 	if len(formats) == 0 {
 		formats = []ytFormat{{FormatID: "0", Ext: info.Ext, Width: info.Width, Height: info.Height}}
 	}
-	if v := videoChoices(formats, maxP); len(v) > 0 {
-		return &Probe{URL: link, Title: info.Title, Choices: append(v, Choice{Label: "🎵 MP3 320", Mode: "mp3"})}
+	mp3 := Choice{Label: "🎵 MP3 320", Mode: "mp3", Size: int64(info.Duration * 40000)} // 320 кбит/с
+	if v := videoChoices(formats, maxP, info.Duration); len(v) > 0 {
+		pr := &Probe{URL: link, Title: info.Title, Choices: append(fitChoices(ctx, v, limit), mp3)}
+		markParts(ctx, pr, limit)
+		return pr
 	}
 	if imageExt[strings.ToLower(info.Ext)] {
 		return &Probe{URL: link, Title: info.Title, Choices: []Choice{{Label: T(ctx, "🖼 Картинка", "🖼 Picture"), Mode: "best"}}}
 	}
-	return &Probe{URL: link, Title: info.Title, Choices: []Choice{
-		{Label: "🎵 MP3 320", Mode: "mp3"},
+	pr := &Probe{URL: link, Title: info.Title, Choices: []Choice{
+		mp3,
 		{Label: T(ctx, "🎧 Оригинал без пережатия", "🎧 Original, no re-encoding"), Mode: "orig"},
 	}}
+	markParts(ctx, pr, limit)
+	return pr
 }
 
 func modeArgs(ch Choice) []string {
