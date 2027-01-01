@@ -125,6 +125,10 @@ type Settings struct {
 	MaxItems   int              `json:"max_items,omitempty"`
 	SpotifyMax int              `json:"spotify_max,omitempty"`
 	KeepHours  int              `json:"keep_hours,omitempty"` // сколько хранить большие файлы, 0 - не хранить
+
+	// Кнопка «Выбрать из контактов» у хозяина: номер сообщения с ней, -1 - точно убрана,
+	// 0 - неизвестно (настройки от версии, которая этого не помнила).
+	Pick int64 `json:"pick,omitempty"`
 }
 
 func (s *Settings) Defaults() {

@@ -245,8 +245,11 @@ func (b *Bot) help(ctx context.Context, user int64) string {
 
 func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 	b.dropOld()
-	if b.isOwner(m.From.ID) && b.settingsInput(ctx, m) {
-		return
+	if b.isOwner(m.From.ID) {
+		b.leaveSettings(ctx, m)
+		if b.settingsInput(ctx, m) {
+			return
+		}
 	}
 	text := m.Text
 	if text == "" {

@@ -117,6 +117,12 @@ func (b *Bot) settingsButton(ctx context.Context, cq *CallbackQuery, args []stri
 		}
 		return ""
 	}
+	if arg(0) != "invite" { // нажал другую кнопку: прежнего ответа больше не ждём
+		b.setWait(chat, "")
+	}
+	if arg(0) != "add" {
+		b.closePick(ctx)
+	}
 	switch arg(0) {
 	case "menu":
 		b.setWait(chat, "")
@@ -254,7 +260,8 @@ func (b *Bot) settingsButton(ctx context.Context, cq *CallbackQuery, args []stri
 		id, _ := strconv.ParseInt(arg(1), 10, 64)
 		if id > 0 {
 			b.setWait(chat, "rename:"+strconv.FormatInt(id, 10))
-			b.tg.Send(ctx, chat, fmt.Sprintf(T(ctx, "Пришли новую подпись для %d (кто это, до 60 знаков).", "Send a new note for %d (who it is, up to 60 characters)."), id), 0, nil)
+			b.tg.Send(ctx, chat, fmt.Sprintf(T(ctx, "Пришли новую подпись для %d (кто это, до 60 знаков).", "Send a new note for %d (who it is, up to 60 characters)."), id), 0,
+				&Keyboard{Rows: [][]Button{{btn(cancelText(ctx), "set:edit:"+strconv.FormatInt(id, 10))}}})
 		}
 	case "del":
 		id, _ := strconv.ParseInt(arg(1), 10, 64)
@@ -307,20 +314,71 @@ func (b *Bot) setKeep(hours int) error {
 	return err
 }
 
-func removeKeyboard() map[string]any { return map[string]any{"remove_keyboard": true} }
+// closePick убирает кнопку «Выбрать из контактов». Она живёт под полем ввода, а не под сообщением, и сама
+// не уходит, поэтому бот помнит о ней в настройках: так её видно и после перезапуска.
+func (b *Bot) closePick(ctx context.Context) {
+	s := b.snapshot()
+	if s.Pick < 0 || s.Owner == 0 {
+		return
+	}
+	// Старая версия про кнопку не помнила. Тогда сообщение оставляем, чтобы она ушла наверняка.
+	old := s.Pick == 0 && len(s.People) > 0
+	var m Message
+	if err := b.tg.Call(ctx, "sendMessage", map[string]any{"chat_id": s.Owner, "disable_notification": true,
+		"text": T(ctx, "👌 Убрал кнопку выбора контакта", "👌 The contact button is gone"), "reply_markup": map[string]any{"remove_keyboard": true}}, &m); err != nil {
+		log.Printf("contact button: %v", err)
+		return
+	}
+	if !old {
+		b.tg.Delete(ctx, s.Owner, m.MessageID)
+	}
+	if s.Pick > 0 {
+		b.tg.Delete(ctx, s.Owner, s.Pick)
+	}
+	b.change(func(n *config.Settings) {
+		if n.Pick == s.Pick { // за это время могли открыть новую
+			n.Pick = -1
+		}
+	})
+}
+
+// leaveSettings: хозяин занялся другим. Кнопку контакта убрать, ответа на старый вопрос больше не ждать.
+func (b *Bot) leaveSettings(ctx context.Context, m *Message) {
+	chat := m.Chat.ID
+	what, text := b.waiting(chat), strings.TrimSpace(m.Text)
+	f, _ := mediaOf(m)
+	other := f != nil || (urlRe.MatchString(text) && what != "desc") // в описании ссылка к месту
+	if other {
+		b.setWait(chat, "")
+	}
+	if other || m.UsersShared != nil || what != "add" || strings.HasPrefix(text, "/") {
+		b.closePick(ctx)
+	}
+}
+
+func cancelText(ctx context.Context) string { return T(ctx, "✖️ Отмена", "✖️ Cancel") }
 
 func (b *Bot) askPerson(ctx context.Context, chat int64) {
+	if old := b.snapshot().Pick; old > 0 { // нажали «Добавить» второй раз
+		b.tg.Delete(ctx, chat, old)
+	}
 	b.setWait(chat, "add")
 	kb := map[string]any{
 		"keyboard": [][]map[string]any{{{
 			"text":          T(ctx, "👤 Выбрать из контактов", "👤 Pick from contacts"),
 			"request_users": map[string]any{"request_id": shareRequestID, "user_is_bot": false, "max_quantity": 1, "request_name": true, "request_username": true},
-		}}},
+		}}, {{"text": cancelText(ctx)}}},
 		"resize_keyboard": true, "one_time_keyboard": true,
 	}
-	b.tg.Call(ctx, "sendMessage", map[string]any{"chat_id": chat, "reply_markup": kb, "parse_mode": "HTML",
+	var m Message
+	err := b.tg.Call(ctx, "sendMessage", map[string]any{"chat_id": chat, "reply_markup": kb, "parse_mode": "HTML",
 		"text": T(ctx, "Нажми кнопку внизу и выбери человека из контактов.\nИли пришли его Telegram ID и подпись, например:\n<code>123456789 Мама</code>",
-			"Tap the button below and pick a person from your contacts.\nOr send their Telegram ID and a note, like:\n<code>123456789 Mom</code>")}, nil)
+			"Tap the button below and pick a person from your contacts.\nOr send their Telegram ID and a note, like:\n<code>123456789 Mom</code>")}, &m)
+	if err != nil {
+		log.Printf("contact button: %v", err)
+		return
+	}
+	b.change(func(s *config.Settings) { s.Pick = m.MessageID })
 }
 
 // askNote: after picking a person, the owner writes who it is.
@@ -330,7 +388,7 @@ func (b *Bot) askNote(ctx context.Context, chat, id int64, suggested string) {
 	if suggested != "" {
 		text += fmt.Sprintf(T(ctx, "\nИли «-», чтобы оставить «%s».", "\nOr \"-\" to keep \"%s\"."), escape(suggested))
 	}
-	b.tg.Call(ctx, "sendMessage", map[string]any{"chat_id": chat, "text": text, "parse_mode": "HTML", "reply_markup": removeKeyboard()}, nil)
+	b.tg.Send(ctx, chat, text, 0, &Keyboard{Rows: [][]Button{{btn(cancelText(ctx), "set:people")}}})
 }
 
 func (b *Bot) savePerson(ctx context.Context, chat, id int64, note string) {
@@ -344,16 +402,15 @@ func (b *Bot) savePerson(ctx context.Context, chat, id int64, note string) {
 		}
 	})
 	if !ok {
-		b.tg.Call(ctx, "sendMessage", map[string]any{"chat_id": chat, "text": T(ctx, "Это ты 🙂", "That is you 🙂"), "reply_markup": removeKeyboard()}, nil)
+		b.tg.Send(ctx, chat, T(ctx, "Это ты 🙂", "That is you 🙂"), 0, nil)
 		return
 	}
 	who := note
 	if who == "" {
 		who = strconv.FormatInt(id, 10)
 	}
-	b.tg.Call(ctx, "sendMessage", map[string]any{"chat_id": chat, "reply_markup": removeKeyboard(),
-		"text": fmt.Sprintf(T(ctx, "✅ %s теперь может пользоваться ботом. Пусть найдёт его и нажмёт «Старт».",
-			"✅ %s can use the bot now. Ask them to open it and tap Start."), who)}, nil)
+	b.tg.Send(ctx, chat, fmt.Sprintf(T(ctx, "✅ %s теперь может пользоваться ботом. Пусть найдёт его и нажмёт «Старт».",
+		"✅ %s can use the bot now. Ask them to open it and tap Start."), escape(who)), 0, nil)
 	b.showSettings(ctx, chat, 0)
 }
 
@@ -380,8 +437,11 @@ func (b *Bot) settingsInput(ctx context.Context, m *Message) bool {
 	text := strings.TrimSpace(m.Text)
 	if strings.HasPrefix(text, "/") { // a command cancels the wait
 		b.setWait(chat, "")
-		b.tg.Call(ctx, "sendMessage", map[string]any{"chat_id": chat, "text": "👌", "reply_markup": removeKeyboard()}, nil)
-		return strings.HasPrefix(text, "/cancel")
+		if strings.HasPrefix(text, "/cancel") {
+			b.tg.Send(ctx, chat, "👌", 0, nil)
+			return true
+		}
+		return false
 	}
 	done := func(err error) {
 		b.setWait(chat, "")
@@ -475,11 +535,18 @@ func (b *Bot) settingsInput(ctx context.Context, m *Message) bool {
 		}
 		done(b.setPhoto(ctx, m.Photo[len(m.Photo)-1].FileID))
 	case "add":
+		if text == cancelText(withLang(ctx, "ru")) || text == cancelText(withLang(ctx, "en")) {
+			b.setWait(chat, "")
+			b.closePick(ctx)
+			b.showSettings(ctx, chat, 0)
+			return true
+		}
 		p, ok := config.ParsePerson(text)
 		if !ok {
 			b.tg.Send(ctx, chat, T(ctx, "Нажми «Выбрать из контактов» внизу или пришли ID и подпись: 123456789 Мама", "Tap \"Pick from contacts\" below or send an ID and a note: 123456789 Mom"), m.MessageID, nil)
 			return true
 		}
+		b.closePick(ctx)
 		if p.Note == "" && p.ID != b.snapshot().Owner {
 			b.askNote(ctx, chat, p.ID, "")
 			return true
