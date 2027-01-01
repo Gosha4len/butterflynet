@@ -227,9 +227,18 @@ func (b *Bot) settingsButton(ctx context.Context, cq *CallbackQuery, args []stri
 			b.askInvite(ctx, chat, msg)
 			return
 		}
-		b.makeInvite(ctx, chat, msg, days)
+		hours, _ := strconv.Atoi(arg(2))
+		people, _ := strconv.Atoi(arg(3))
+		if !slices.Contains(config.LinkHours, hours) || !slices.Contains(config.LinkPeople, people) {
+			hours, people = 24, 1
+		}
+		if arg(4) == "go" {
+			b.makeInvite(ctx, chat, msg, days, hours, people)
+		} else {
+			b.inviteLink(ctx, chat, msg, days, hours, people)
+		}
 	case "unlink":
-		b.change(func(s *config.Settings) { s.RevokeInvite(arg(1)) })
+		b.change(func(s *config.Settings) { s.RevokeInvite(arg(1), time.Now()) })
 		b.showLinks(ctx, chat, msg)
 	case "term":
 		id, _ := strconv.ParseInt(arg(1), 10, 64)

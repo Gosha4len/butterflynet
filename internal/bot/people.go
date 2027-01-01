@@ -30,7 +30,7 @@ func personLine(ctx context.Context, p config.Person) string {
 
 func (b *Bot) showPeople(ctx context.Context, chat, msg int64, page int, notice string) {
 	s := b.snapshot()
-	s.DropInvites(time.Now())
+	s.Invites = s.LiveInvites(time.Now())
 	text := notice + T(ctx, "<b>👥 Кто пользуется ботом</b>\n\n", "<b>👥 Who may use the bot</b>\n\n")
 	switch s.Access {
 	case config.AccessOwner:
@@ -79,10 +79,10 @@ func (b *Bot) showPeople(ctx context.Context, chat, msg int64, page int, notice 
 	b.tg.Edit(ctx, chat, msg, text, kb)
 }
 
-// showLinks: приглашения, по которым ещё не вошли.
+// showLinks: приглашения, по которым ещё можно войти.
 func (b *Bot) showLinks(ctx context.Context, chat, msg int64) {
 	s := b.snapshot()
-	s.DropInvites(time.Now())
+	s.Invites = s.LiveInvites(time.Now())
 	if len(s.Invites) == 0 {
 		b.showPeople(ctx, chat, msg, 0, "")
 		return
@@ -93,7 +93,7 @@ func (b *Bot) showLinks(ctx context.Context, chat, msg int64) {
 	}
 	kb := &Keyboard{}
 	for _, i := range s.Invites {
-		text += fmt.Sprintf(T(ctx, "\n• %s · доступ %s · ссылка до %s", "\n• %s · access %s · link until %s"), escape(i.Note), daysName(ctx, i.Days), dateName(i.Until))
+		text += fmt.Sprintf(T(ctx, "\n• %s · доступ %s · ссылка до %s · вошли %d из %d", "\n• %s · access %s · link until %s · came in: %d of %d"), escape(i.Note), daysName(ctx, i.Days), dateName(i.Until), len(i.By), i.Limit())
 		kb.Rows = append(kb.Rows, []Button{btn(T(ctx, "✖️ Отозвать: ", "✖️ Revoke: ")+truncRunes(i.Note, 24), "set:unlink:"+i.ID())})
 	}
 	kb.Rows = append(kb.Rows, peopleRow(ctx))

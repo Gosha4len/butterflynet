@@ -66,13 +66,21 @@ func TestInviteFlow(t *testing.T) {
 		})
 	}
 	codeRe := regexp.MustCompile(`https://t\.me/test_bot\?start=([A-Z2-7]{26})`)
+	link := "24:1"
+	live := func() []config.Invite { s := b.snapshot(); return s.LiveInvites(time.Now()) }
+	late := func(id int64, code string) bool {
+		return strings.Contains(say(id, "/start "+code), "уже не действует")
+	}
 	invite := func(days string) string {
 		t.Helper()
 		tap(1, "set:invite")
 		if got := say(1, "Аня"); !strings.Contains(got, "set:invite:7") {
 			t.Fatalf("no choice of time: %s", got)
 		}
-		got := tap(1, "set:invite:"+days)
+		if got := tap(1, "set:invite:"+days); !strings.Contains(got, "✅ сутки") || !strings.Contains(got, "✅ 1 человек") {
+			t.Fatalf("no choice for the link: %s", got)
+		}
+		got := tap(1, "set:invite:"+days+":"+link+":go")
 		m := codeRe.FindStringSubmatch(got)
 		if m == nil || !strings.Contains(got, "sendPhoto") {
 			t.Fatalf("no card with a link: %.600s", got)
@@ -119,7 +127,7 @@ func TestInviteFlow(t *testing.T) {
 	}
 	wg.Wait()
 	s := b.snapshot()
-	if len(s.People) != 1 || len(s.Invites) != 0 || s.People[0].Note != "Аня" {
+	if len(s.People) != 1 || len(live()) != 0 || s.People[0].Note != "Аня" {
 		t.Fatalf("one link, one person: %+v %+v", s.People, s.Invites)
 	}
 	if d := time.Until(time.Unix(s.People[0].Until, 0)); d < 167*time.Hour || d > 168*time.Hour {
@@ -135,7 +143,7 @@ func TestInviteFlow(t *testing.T) {
 	// гость не хозяин, даже с поддельной кнопкой
 	tap(anna, "set:invite:0")
 	tap(anna, "set:term:"+itoa(anna)+":0")
-	if got := say(anna, "/settings"); got != "" || b.snapshot().People[0].Until == 0 || len(b.snapshot().Invites) != 0 {
+	if got := say(anna, "/settings"); got != "" || b.snapshot().People[0].Until == 0 || len(live()) != 0 {
 		t.Error("a guest changed the settings")
 	}
 	// подпись не продлевает доступ, срок вышел - доступа нет, продлили - есть
@@ -153,18 +161,18 @@ func TestInviteFlow(t *testing.T) {
 		t.Error("extended")
 	}
 	tap(1, "set:del:"+itoa(anna))
-	if b.can(anna) || say(anna, "/start "+code) != "" {
+	if b.can(anna) || !late(anna, code) || b.can(anna) {
 		t.Error("removed person came back with the old link")
 	}
 	// отозванная и просроченная ссылки
 	code = invite("0")
-	tap(1, "set:unlink:"+b.snapshot().Invites[0].ID())
-	if say(70, "/start "+code) != "" || b.can(70) {
+	tap(1, "set:unlink:"+live()[0].ID())
+	if !late(70, code) || b.can(70) {
 		t.Error("revoked link works")
 	}
 	code = invite("0")
-	b.change(func(s *config.Settings) { s.Invites[0].Until = time.Now().Unix() - 1 })
-	if say(70, "/start "+code) != "" || b.can(70) {
+	b.change(func(s *config.Settings) { s.Invites[len(s.Invites)-1].Until = time.Now().Unix() - 1 })
+	if !late(70, code) || b.can(70) {
 		t.Error("old link works")
 	}
 	code = invite("0")
@@ -177,7 +185,7 @@ func TestInviteFlow(t *testing.T) {
 		t.Errorf("must come in: %s", got)
 	}
 	code = invite("1")
-	if say(70, "/start "+code); b.snapshot().People[0].Until != 0 || len(b.snapshot().Invites) != 1 {
+	if say(70, "/start "+code); b.snapshot().People[0].Until != 0 || len(live()) != 1 {
 		t.Error("someone with full access must not burn or shorten anything")
 	}
 	if got := tap(1, "set:people"); !strings.Contains(got, "Ссылки ждут: 1") {
@@ -188,8 +196,30 @@ func TestInviteFlow(t *testing.T) {
 	}
 	// после перезапуска всё на месте
 	l, err := config.LoadSettings(b.layout.SettingsFile())
-	if err != nil || len(l.Invites) != 1 || !l.Can(70) {
+	if err != nil || len(l.LiveInvites(time.Now())) != 1 || !l.Can(70) {
 		t.Errorf("reload: %v %+v", err, l)
+	}
+	// ссылка на троих: один человек занимает одно место, четвёртый опоздал
+	link = "168:3"
+	code = invite("7")
+	for _, id := range []int64{80, 80, 81} {
+		say(id, "/start "+code)
+	}
+	if got := tap(1, "set:links"); !strings.Contains(got, "вошли 2 из 3") {
+		t.Errorf("places: %s", got)
+	}
+	if got := say(82, "/start "+code); !strings.Contains(got, "Доступ есть") {
+		t.Errorf("the third must come in: %s", got)
+	}
+	if !late(83, code) || b.can(83) {
+		t.Error("the fourth must be told the link is over")
+	}
+	if p, _ := l.Find(70); p.Note != "Аня" {
+		t.Errorf("one person keeps the name of the link: %q", p.Note)
+	}
+	s = b.snapshot()
+	if p, _ := s.Find(82); p.Note != "Аня: Anna<b>" {
+		t.Errorf("many people need their own names: %q", p.Note)
 	}
 	// хозяин передумал и кинул видео
 	tap(1, "set:invite")
@@ -204,15 +234,18 @@ func TestInviteLimit(t *testing.T) {
 	s := &config.Settings{Owner: 1, Access: config.AccessList}
 	now := time.Now()
 	for range config.InviteMax {
-		if _, _, ok := s.NewInvite("x", 1, now); !ok {
+		if _, _, ok := s.NewInvite("x", 1, 24, 1, now); !ok {
 			t.Fatal("too early")
 		}
 	}
-	if _, _, ok := s.NewInvite("x", 1, now); ok {
+	if _, _, ok := s.NewInvite("x", 1, 24, 1, now); ok {
 		t.Fatal("no limit")
 	}
-	if _, _, ok := s.NewInvite("x", 1, now.Add(25*time.Hour)); !ok || len(s.Invites) != 1 {
+	if _, _, ok := s.NewInvite("x", 1, 24, 1, now.Add(25*time.Hour)); !ok || len(s.LiveInvites(now.Add(25*time.Hour))) != 1 {
 		t.Fatal("old links must go")
+	}
+	if s.NewInvite("x", 1, 24, 1, now.Add(100*24*time.Hour)); len(s.Invites) != 1 {
+		t.Fatal("very old links must be forgotten")
 	}
 }
 
