@@ -6,7 +6,9 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -28,7 +30,13 @@ type screenful struct {
 	answers  bool // it does answer
 	whole    bool // it can show a frame all at once (mode 2026); such terminals are fast and draw the blocks themselves
 	lastSent time.Time
+	price    float64 // see thrift; goes up while the terminal is behind
 }
+
+const (
+	priceLow  = 30000.0 // up to here it looks the same as the whole picture
+	priceHigh = 80000.0 // from here on the glass begins to look like patches
+)
 
 // pace is how many frame numbers go by between two pictures. Terminals that draw
 // with the processor, like the one of macOS, need 30 to 50 ms for a picture:
@@ -77,14 +85,24 @@ func (m *Model) introMsg(msg tea.Msg) {
 // introPaint sends the picture, unless the terminal is still busy with the last two.
 func (m *Model) introPaint() tea.Cmd {
 	s := &m.shot
+	if s.price == 0 {
+		s.price = priceLow
+	}
 	if s.answers && s.waiting >= 2 && time.Since(s.lastSent) < time.Second {
+		s.price = min(s.price*1.4, priceHigh)
 		return nil
+	}
+	if s.waiting == 0 {
+		s.price = max(s.price*0.97, priceLow)
 	}
 	var b strings.Builder
 	if s.lastSent.IsZero() {
 		b.WriteString(ansi.RequestModeSynchronizedOutput) // a terminal that does not know it may print a letter: the picture covers it
 	}
 	now := m.introScreen()
+	if !s.whole && len(m.blocks()) > 0 {
+		now = thrift(now, m.w, s.price)
+	}
 	if s.full > 0 || s.w != m.w || len(s.on) != len(now) {
 		s.on, s.w, s.full = nil, m.w, max(s.full-1, 0)
 	}
@@ -132,7 +150,7 @@ func (m Model) changes(b *strings.Builder, old, now []icell) []icell {
 			p = append(p, map[bool]string{true: "1", false: "22"}[bold])
 		}
 		// fonts leave the last pixel under these empty too; a line under them closes it
-		if l := !m.shot.whole && strings.ContainsRune("▄▂▆", c.ch); l != line {
+		if l := !m.shot.whole && strings.ContainsRune("▄▂▆", c.ch) && c.c.apart(c.bg) > 24; l != line {
 			line = l
 			p = append(p, map[bool]string{true: "4", false: "24"}[l])
 		}
@@ -159,13 +177,141 @@ func (m Model) changes(b *strings.Builder, old, now []icell) []icell {
 	return on
 }
 
+// thrift makes a picture cheap for a terminal that draws with the processor. Such
+// a terminal paints every stretch of one colour on its own, and for twice the
+// time where block characters are in it; a picture of 2500 stretches took the
+// one of macOS up to 0.3 s. Each row is cut into the stretches that change it
+// least for what they cost: price is the error one stretch is worth, in squared
+// steps of colour summed over the eight points of every cell.
+func thrift(cells []icell, w int, price float64) []icell {
+	lit := 0
+	for _, c := range cells {
+		if c.ch != ' ' || c.bg != colNight {
+			lit++
+		}
+	}
+	if lit < 400 { // the name and the studio are cheap as they are
+		return cells
+	}
+	out := slices.Clone(cells)
+	var wg sync.WaitGroup
+	for y := 0; y+w <= len(out); y += w {
+		wg.Go(func() { thriftRow(out[y:y+w], price) })
+	}
+	wg.Wait()
+	return out
+}
+
+func thriftRow(row []icell, price float64) {
+	type cut struct { // the best way to paint the row up to some cell; this is its last stretch
+		cost   float64
+		from   int
+		flat   bool // only the background, no characters
+		fg, bg rgb
+	}
+	best := make([]cut, len(row)+1)
+	for j := range row {
+		best[j+1].cost = math.Inf(1)
+	}
+	for i := range row {
+		var all, fg, bg stretch
+		flat := true
+		for j := i; j < min(len(row), i+40); j++ {
+			c := row[j]
+			if c.bold != row[i].bold {
+				break
+			}
+			if isBlock(c.ch) {
+				n := inked(c.ch)
+				fg.add(c.c, n)
+				bg.add(c.bg, 8-n)
+				all.add(c.c, n)
+				all.add(c.bg, 8-n)
+			} else {
+				bg.add(c.bg, 8)
+				all.add(c.bg, 8)
+				switch {
+				case c.top: // words keep their colours
+					fg.add(c.c, 60)
+					flat = false
+				case c.ch != ' ':
+					fg.add(c.c, 3)
+					flat = false
+				}
+			}
+			lost, lostFlat := fg.lost()+bg.lost(), all.lost()
+			if cost := best[i].cost + lostFlat + price; flat && cost < best[j+1].cost {
+				best[j+1] = cut{cost, i, true, rgb{}, all.mean()}
+			}
+			if cost := best[i].cost + lost + 2*price; fg.n > 0 && cost < best[j+1].cost {
+				best[j+1] = cut{cost, i, false, fg.mean(), bg.mean()}
+			}
+			if min(lost, lostFlat) > 8*price { // longer ones only get worse
+				break
+			}
+		}
+	}
+	for j := len(row); j > 0; j = best[j].from {
+		b := best[j]
+		for i := b.from; i < j; i++ {
+			row[i].bg = b.bg
+			if b.flat {
+				row[i].ch = ' '
+			} else {
+				row[i].c = b.fg
+			}
+		}
+	}
+}
+
+// stretch sums up the points that are to share one colour.
+type stretch struct{ n, r, g, b, sq float64 }
+
+func (s *stretch) add(c rgb, n float64) {
+	n *= 1 + 12*max(0, 1-c.sum()/90) // in the night the eye sees a stripe first
+	s.n += n
+	s.r += c.r * n
+	s.g += c.g * n
+	s.b += c.b * n
+	s.sq += (c.r*c.r + c.g*c.g + c.b*c.b) * n
+}
+
+// lost is the error when all of them take the mean.
+func (s *stretch) lost() float64 {
+	if s.n == 0 {
+		return 0
+	}
+	return max(0, s.sq-(s.r*s.r+s.g*s.g+s.b*s.b)/s.n)
+}
+
+// mean is in steps of four: so more cells stay as they were in the last picture.
+func (s *stretch) mean() rgb {
+	one := func(v float64) float64 { return min(255, math.Round(v/s.n/4)*4) }
+	return rgb{one(s.r), one(s.g), one(s.b)}
+}
+
+func isBlock(ch rune) bool { return ch >= '▀' && ch <= '▟' }
+
+// inked is how many of the eight points of a cell a block fills.
+func inked(ch rune) float64 {
+	switch ch {
+	case '▘', '▝', '▖', '▗', '▂':
+		return 2
+	case '▆':
+		return 6
+	}
+	return 4
+}
+
 // looksLike: no eye tells the two cells from each other.
 func (c icell) looksLike(o icell) bool {
 	return c.ch == o.ch && c.bold == o.bold && c.bg.near(o.bg) && (c.ch == ' ' || c.c.near(o.c))
 }
 
-func (c rgb) near(o rgb) bool {
-	return math.Abs(c.r-o.r) < 3 && math.Abs(c.g-o.g) < 3 && math.Abs(c.b-o.b) < 3
+func (c rgb) near(o rgb) bool { return c.apart(o) < 3 }
+
+func (c rgb) apart(o rgb) float64 {
+	return max(math.Abs(c.r-o.r), math.Abs(c.g-o.g), math.Abs(c.b-o.b))
 }
 
 // paint is the colour as this terminal understands it; base is 30 for the letter and 40 for what is behind it.
@@ -203,6 +349,17 @@ type block struct {
 	ch   rune
 	mask uint8
 	low  bool // a quarter that stands on the bottom of a cell
+}
+
+// The font of macOS has no stars: every one is fetched from another font, and that
+// takes ten times as long as a dot. Where it matters one in fifteen stays a star.
+var sparksCheap = []rune{'•', '·', '°', '·', '•', '·', '°', '·', '✦', '·', '•', '°', '·', '·', '°', '·', '•', '·', '°', '·', '•', '·', '✧', '·', '°', '•', '·', '·', '°', '·'}
+
+func (m Model) sparks() []rune {
+	if m.shot.whole {
+		return sparkRunes
+	}
+	return sparksCheap
 }
 
 // blocks are the characters this terminal can show well. With sixteen colours or

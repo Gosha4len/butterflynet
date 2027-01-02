@@ -887,11 +887,11 @@ func wingPose(t float64) pose {
 
 func (m Model) wingCells(g introGeom, f int) []icell {
 	t := float64(f) / fps
-	return append(introPollen(g, f), g.butterfly(wingPose(t), f, m.blocks())...)
+	return append(introPollen(g, f, m.sparks()), g.butterfly(wingPose(t), f, m.blocks())...)
 }
 
 // introPollen: specks that leave the wings, up to thirty a second, and fade out in 0.7 s.
-func introPollen(g introGeom, f int) []icell {
+func introPollen(g introGeom, f int, sparks []rune) []icell {
 	var out []icell
 	for s := max(0, f/2-22); s <= f/2; s++ {
 		r := rand.New(rand.NewPCG(uint64(s), 7))
@@ -908,7 +908,7 @@ func introPollen(g introGeom, f int) []icell {
 		vx, vy := side*(0.15+r.Float64()*0.3)*sx, (0.1+r.Float64()*0.25)*sy
 		a := float64(f)/2 - float64(s)
 		if life := 1 - a*0.045; life > 0 {
-			out = append(out, icell{x: x0 + vx*a, y: y0 + vy*a, ch: sparkRunes[(s*7)%len(sparkRunes)], c: colSpark.dim(life)})
+			out = append(out, icell{x: x0 + vx*a, y: y0 + vy*a, ch: sparks[(s*7)%len(sparks)], c: colSpark.dim(life)})
 		}
 	}
 	return out
@@ -921,6 +921,7 @@ func (m Model) finaleCells(g introGeom, u float64) []icell {
 	t := float64(wingsEnd-studioEnd) / fps
 	snap := g.butterfly(wingPose(t), wingsEnd-studioEnd, m.blocks())
 	snap = slices.DeleteFunc(snap, func(c icell) bool { return c.lit().sum() < 90 }) // the glow around the wings just goes out
+	sparks := m.sparks()
 	names := m.nameCells(g, func(int) float64 { return 1 }, -1)
 	r := rand.New(rand.NewPCG(42, 1))
 	order := r.Perm(len(snap))
@@ -953,7 +954,7 @@ func (m Model) finaleCells(g introGeom, u float64) []icell {
 		col := mix(c.lit(), colSpark, a*0.35)
 		ch := c.ch
 		if a >= 0.25 {
-			ch = sparkRunes[(int(c.x)*3+int(c.y))%len(sparkRunes)]
+			ch = sparks[(int(c.x)*7+int(c.y)*11)%len(sparks)]
 		}
 		alpha := 1.0
 		if j, ok := target[i]; ok {

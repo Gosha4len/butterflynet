@@ -111,3 +111,42 @@ func TestIntroWaitsForTheTerminal(t *testing.T) {
 		t.Fatal("the terminal has caught up")
 	}
 }
+
+// A terminal that draws with the processor paints each stretch of one colour on
+// its own: too many of them, or too many stars, and the intro stumbles.
+func TestIntroIsCheapToDraw(t *testing.T) {
+	m := New(Options{Lang: "en"})
+	m.w, m.h, m.colors = 158, 51, colorprofile.TrueColor
+	seen := func(c icell) rgb { // the whole cell from afar
+		if !isBlock(c.ch) {
+			return c.bg
+		}
+		return mix(c.bg, c.c, inked(c.ch)/8)
+	}
+	most, worst := 0, 0.0
+	for m.frame = studioEnd; m.frame < introFrames; m.frame += 9 {
+		whole := m.introScreen()
+		cheap := thrift(whole, m.w, priceLow)
+		runs, stars, off := 0, 0, 0.0
+		for i, c := range cheap {
+			if i%m.w == 0 || c.bg != cheap[i-1].bg || c.ch != ' ' && c.c != cheap[i-1].c {
+				runs++
+			}
+			if strings.ContainsRune("✦✧⋆", c.ch) {
+				stars++
+			}
+			if c.top && (c.ch != whole[i].ch || c.c.apart(whole[i].c) > 12) {
+				t.Fatalf("frame %d: the letter %c lost its colour: %v, want %v", m.frame, c.ch, c.c, whole[i].c)
+			}
+			off += seen(c).apart(seen(whole[i]))
+		}
+		if runs > 1700 || stars > 150 {
+			t.Errorf("frame %d: %d stretches, %d stars", m.frame, runs, stars)
+		}
+		if off /= float64(len(cheap)); off > 8 { // at 6 no difference is seen side by side
+			t.Errorf("frame %d: the colours are off by %.1f", m.frame, off)
+		}
+		most, worst = max(most, runs), max(worst, off)
+	}
+	t.Logf("at most %d stretches, colours off by %.1f", most, worst)
+}
