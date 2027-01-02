@@ -218,6 +218,10 @@ func (b *Bot) handle(ctx context.Context, u Update) {
 	}()
 	switch {
 	case u.Message != nil && u.Message.From != nil && b.redeem(ctx, u.Message):
+	case u.Message != nil && u.Message.From != nil && (b.can(u.Message.From.ID) || b.known(u.Message.From.ID)) &&
+		b.privacyCommand(withLang(ctx, b.langFor(u.Message.From)), u.Message):
+	case u.CallbackQuery != nil && strings.HasPrefix(u.CallbackQuery.Data, "fg:") && (b.can(u.CallbackQuery.From.ID) || b.known(u.CallbackQuery.From.ID)):
+		b.forgetButton(withLang(ctx, b.langFor(&u.CallbackQuery.From)), u.CallbackQuery)
 	case u.Message != nil && u.Message.From != nil && !b.can(u.Message.From.ID):
 		b.expired(ctx, u.Message)
 	case u.Message != nil && u.Message.From != nil:
@@ -234,14 +238,14 @@ func helpText(ctx context.Context) string {
 		"Звук: MP3 320 или оригинал без пережатия (лучше источника не бывает).\n"+
 		"Музыка: ссылки Spotify, Apple Music, Deezer, Шазама, Яндекс Музыки. Нахожу этот трек на YouTube или SoundCloud и присылаю MP3 320 с обложкой.\n"+
 		"Можно просто написать название: Скриптонит - Положение.\n\n"+
-		"Свой файл: пришли видео, аудио, голосовое или кружок. Достану звук в MP3, обрежу, сделаю голосовое, кружок или гифку, поменяю у трека название и обложку.\n\nЯзык: /language\nЧто я храню: /privacy",
+		"Свой файл: пришли видео, аудио, голосовое или кружок. Достану звук в MP3, обрежу, сделаю голосовое, кружок или гифку, поменяю у трека название и обложку.\n\nЯзык: /language\nТвои данные: /privacy",
 		"Send a link: YouTube, Instagram, TikTok, VK Video, Twitch, X (Twitter), Pinterest, SoundCloud, Spotify, Yandex Music.\n"+
 			"The site is not in the list? Send it anyway: I download through yt-dlp, and it knows over a thousand sites.\n"+
 			"I show quality buttons, you pick one, I send the file.\n\n"+
 			"Audio: MP3 320 or the original without re-encoding (nothing beats the source).\n"+
 			"Music: Spotify, Apple Music, Deezer, Shazam, Yandex Music links. I find the track on YouTube or SoundCloud and send an MP3 320 with the cover.\n"+
 			"Or just write the name: Imagine Dragons - Believer.\n\n"+
-			"Your own file: send a video, audio, voice message or circle. I can extract the sound to MP3, cut it, make a voice message, a circle or a GIF, change the title and cover of a track.\n\nLanguage: /language\nWhat I keep: /privacy")
+			"Your own file: send a video, audio, voice message or circle. I can extract the sound to MP3, cut it, make a voice message, a circle or a GIF, change the title and cover of a track.\n\nLanguage: /language\nYour data: /privacy")
 }
 
 func (b *Bot) help(ctx context.Context, user int64) string {
@@ -270,9 +274,6 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 		return
 	case strings.HasPrefix(text, "/language"):
 		b.tg.Send(ctx, m.Chat.ID, "🌐 Язык / Language", 0, langKB())
-		return
-	case strings.HasPrefix(text, "/privacy"):
-		b.tg.Send(ctx, m.Chat.ID, b.privacyText(ctx), 0, nil)
 		return
 	case strings.HasPrefix(text, "/settings"):
 		if b.isOwner(m.From.ID) {

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -32,7 +33,37 @@ type Invite struct {
 	Until int64  `json:"until"` // до какого времени работает ссылка
 
 	Max int     `json:"max,omitempty"` // сколько человек впустит, 0 - одного (ссылки старых версий)
-	By  []int64 `json:"by,omitempty"`  // кто уже вошёл
+	By  []int64 `json:"by,omitempty"`  // кто уже вошёл; 0 - вошёл и потом удалил свои данные
+
+	// Отпечатки вошедших, по месту в By. По ним ссылка не впускает второй раз того, чей номер уже стёрт.
+	// Отпечаток сделан вместе с кодом ссылки, а кода у бота нет: номер из файла не восстановить.
+	Seen []string `json:"seen,omitempty"`
+}
+
+func seenMark(code string, id int64) string {
+	h := sha256.Sum256([]byte("seen:" + code + ":" + strconv.FormatInt(id, 10)))
+	return hex.EncodeToString(h[:])
+}
+
+// forget стирает номер человека из ссылки. Место остаётся занятым.
+func (i *Invite) forget(id int64, now time.Time) {
+	k := slices.Index(i.By, id)
+	if k < 0 {
+		return
+	}
+	i.By = slices.Clone(i.By)
+	i.By[k] = 0
+	if (k >= len(i.Seen) || i.Seen[k] == "") && i.Live(now) {
+		i.Until = now.Unix() // ссылка от версии без отпечатков: узнать его она не сможет, поэтому гасим её
+	}
+}
+
+// UsedInvite: этот человек по этой ссылке уже входил.
+func (s *Settings) UsedInvite(code string, id int64) bool {
+	h, mark := inviteHash(code), seenMark(code, id)
+	return code != "" && slices.ContainsFunc(s.Invites, func(i Invite) bool {
+		return i.Hash == h && (slices.Contains(i.By, id) || slices.Contains(i.Seen, mark))
+	})
 }
 
 func (i Invite) Limit() int { return max(i.Max, 1) }
@@ -141,7 +172,7 @@ func (s *Settings) FindInvite(code string, now time.Time) (Invite, bool) {
 // иначе ссылкой на нескольких можно было бы без конца продлевать себе доступ.
 func (s *Settings) Redeem(code string, id int64, name string, now time.Time) (Person, bool) {
 	inv, ok := s.FindInvite(code, now)
-	if !ok || slices.Contains(inv.By, id) {
+	if !ok || s.UsedInvite(code, id) {
 		return Person{}, false
 	}
 	note := inv.Note
@@ -155,6 +186,10 @@ func (s *Settings) Redeem(code string, id int64, name string, now time.Time) (Pe
 	for k := range s.Invites {
 		if s.Invites[k].Hash == inv.Hash {
 			s.Invites[k].By = append(slices.Clone(inv.By), id)
+			seen := make([]string, len(inv.By)+1)
+			copy(seen, inv.Seen)
+			seen[len(inv.By)] = seenMark(code, id)
+			s.Invites[k].Seen = seen
 			if !s.Invites[k].Live(now) {
 				s.Invites[k].Until = now.Unix()
 			}

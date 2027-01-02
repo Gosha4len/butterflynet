@@ -158,7 +158,7 @@ func (b *Bot) redeem(ctx context.Context, m *Message) bool {
 // deadLink: человек пришёл по настоящей ссылке, но поздно. Тем, кто уже есть в списке, отвечаем как обычно.
 func (b *Bot) deadLink(ctx context.Context, m *Message, code string) bool {
 	s := b.snapshot()
-	if _, in := s.Find(m.From.ID); in || b.can(m.From.ID) || !s.DeadInvite(code, time.Now()) {
+	if _, in := s.Find(m.From.ID); in || b.can(m.From.ID) || !s.DeadInvite(code, time.Now()) && (s.Access == config.AccessOwner || !s.UsedInvite(code, m.From.ID)) {
 		return false
 	}
 	ctx = withLang(ctx, b.langFor(m.From))

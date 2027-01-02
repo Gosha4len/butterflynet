@@ -155,7 +155,7 @@ The bot runs on your computer, the author has no server and receives nothing. Ev
 
 - **What is kept:** people's Telegram IDs, your notes about them, access periods, invites and the chosen language. There is no download history, but a link that failed to download may stay in the error log.
 - **Files** are deleted after sending. Big ones are kept for as long as you chose, so that the buttons under them work.
-- **How to delete:** remove the person from the list in `/settings`. Their ID, note, language and files go too. Removing the program removes everything except the system log.
+- **How to delete:** people can do it themselves with the Delete my data button in `/privacy`. Or remove them from the list in `/settings`. The ID, note, language and files go, access ends, and the old link will not let them in again. The link keeps only a fingerprint that does not reveal the ID. Also, the message that they came in may stay in your chat with the bot. Removing the program removes everything except the system log.
 - **No encryption:** the settings, the token and the key are plain files protected by access rights. Whoever gets full access to the computer can read them.
 
 You own the bot, so you answer for people's data and for [Telegram's rules for bots](https://telegram.org/tos/bot-developers). Never give the token, `api_id` or `api_hash` to anyone: Telegram treats whatever is done with them as done by you.
