@@ -149,6 +149,19 @@ scripts/release.sh vX.Y.Z
 
 </details>
 
+## Data and Telegram
+
+The bot runs on your computer, the author has no server and receives nothing. Everyone who uses the bot can read this with the `/privacy` command.
+
+- **What is kept:** people's Telegram IDs, your notes about them, access periods, invites and the chosen language. There is no download history, but a link that failed to download may stay in the error log.
+- **Files** are deleted after sending. Big ones are kept for as long as you chose, so that the buttons under them work.
+- **How to delete:** remove the person from the list in `/settings`. Their ID, note, language and files go too. Removing the program removes everything except the system log.
+- **No encryption:** the settings, the token and the key are plain files protected by access rights. Whoever gets full access to the computer can read them.
+
+You own the bot, so you answer for people's data and for [Telegram's rules for bots](https://telegram.org/tos/bot-developers). Never give the token, `api_id` or `api_hash` to anyone: Telegram treats whatever is done with them as done by you.
+
+butterflyNET uses the Telegram API, but it is not made by Telegram or connected with it.
+
 ## Contact
 
 Found a fault, have an idea or a question? Write to [net@gosha4len.com](mailto:net@gosha4len.com) or open an [issue](https://github.com/Gosha4len/butterflynet/issues), everybody can see those. Never send the bot token to anyone. If you found a security hole, please write to the address first.

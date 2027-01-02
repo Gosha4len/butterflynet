@@ -1333,7 +1333,7 @@ func (m Model) viewKey() string {
 		"Now Telegram takes up to 50 MB from the bot, the rest comes in parts.\nWith an app key it sends up to 2000 MB as one file. The key is free:") + "\n\n")
 	for i, s := range []string{
 		m.s("Открой сайт Telegram и войди по своему номеру:", "Open the Telegram site and log in with your number:") + "\n     " + link("https://my.telegram.org/apps"),
-		m.s("Название любое латиницей, например mydownloader, платформа Desktop.", "Any title in Latin letters, like mydownloader, platform Desktop."),
+		m.s("Название любое латиницей, например mydownloader, платформа Bot / Server.", "Any title in Latin letters, like mydownloader, platform Bot / Server."),
 		m.s("Сайт покажет App api_id и App api_hash. Скопируй их сюда по очереди.", "The site shows App api_id and App api_hash. Copy them here one by one."),
 	} {
 		fmt.Fprintf(&b, "  %s %s\n", stSel.Render(fmt.Sprintf("%d.", i+1)), s)

@@ -287,6 +287,7 @@ func (b *Bot) settingsButton(ctx context.Context, cq *CallbackQuery, args []stri
 			if err := b.change(func(s *config.Settings) { s.RemovePerson(id) }); err != nil {
 				log.Printf("settings: %v", err)
 			} else {
+				b.dropKept(id)
 				notice = fmt.Sprintf(T(ctx, "🗑 Доступа больше нет: %d. %s\n\n", "🗑 No access any more: %d. %s\n\n"), p.No, escape(personName(ctx, p)))
 			}
 		}

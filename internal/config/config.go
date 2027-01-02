@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -214,6 +215,14 @@ func (s *Settings) RemovePerson(id int64) {
 		}
 	}
 	s.People = out
+	delete(s.Langs, id)
+	s.Invites = slices.Clone(s.Invites)
+	for k, inv := range s.Invites {
+		if i := slices.Index(inv.By, id); i >= 0 { // место по ссылке остаётся занятым, а чьё оно - забываем
+			s.Invites[k].By = slices.Clone(inv.By)
+			s.Invites[k].By[i] = 0
+		}
+	}
 }
 
 // ParsePerson reads "123456789 Mom" (ID, then a note). The note may be empty.

@@ -56,6 +56,7 @@ func commands(ctx context.Context, owner bool) []map[string]string {
 	c := []map[string]string{
 		{"command": "start", "description": T(ctx, "Как пользоваться", "How to use")},
 		{"command": "language", "description": "Язык / Language"},
+		{"command": "privacy", "description": T(ctx, "Что бот хранит о тебе", "What the bot keeps about you")},
 	}
 	if owner {
 		c = append(c, map[string]string{"command": "settings", "description": T(ctx, "Настройки бота", "Bot settings")})
