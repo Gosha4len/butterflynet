@@ -3,26 +3,21 @@ package ui
 import (
 	"strings"
 	"testing"
+	"unicode"
 
-	"charm.land/lipgloss/v2"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 )
 
-// The picture fits every window exactly: a longer line would wrap and break the whole screen.
+// The picture fills every window exactly: a cell too many would wrap and break the whole screen.
 func TestIntroFitsEveryWindow(t *testing.T) {
 	for _, size := range [][2]int{{1, 1}, {20, 5}, {40, 60}, {80, 24}, {100, 32}, {260, 20}, {230, 70}} {
 		for _, colors := range []colorprofile.Profile{colorprofile.TrueColor, colorprofile.ANSI} {
 			m := New(Options{Lang: "ru"})
 			m.w, m.h, m.colors = size[0], size[1], colors
-			for m.frame = 0; m.frame < introFrames; m.frame += 9 {
-				lines := strings.Split(m.viewIntro(), "\n")
-				if len(lines) > max(m.h, 2) {
-					t.Fatalf("%v frame %d: %d lines", size, m.frame, len(lines))
-				}
-				for i, l := range lines[:len(lines)-1] {
-					if w := lipgloss.Width(l); w != m.w {
-						t.Fatalf("%v frame %d line %d: %d wide", size, m.frame, i, w)
-					}
+			for m.frame = 0; m.frame < introFrames; m.frame += 19 {
+				if n := len(m.introScreen()); n != m.w*m.h {
+					t.Fatalf("%v frame %d: %d cells", size, m.frame, n)
 				}
 			}
 		}
@@ -32,13 +27,13 @@ func TestIntroFitsEveryWindow(t *testing.T) {
 // The emblem is in the program and can be read: without it the intro would be an empty night.
 func TestIntroShowsTheEmblem(t *testing.T) {
 	m := New(Options{Lang: "en"})
-	m.w, m.h, m.frame, m.colors = 100, 32, wingsEnd-20, colorprofile.TrueColor
-	s := m.viewIntro()
-	if n := strings.Count(s, "▌") + strings.Count(s, "▀"); n < 300 {
+	m.w, m.h, m.frame, m.colors = 100, 32, wingsEnd-40, colorprofile.TrueColor
+	s := letters(m.introScreen())
+	if n := strings.Count(s, "▄") + strings.Count(s, "▖"); n < 300 {
 		t.Fatalf("only %d blocks of glass", n)
 	}
 	m.colors = colorprofile.ANSI // sixteen colours: made of code
-	if s = m.viewIntro(); strings.ContainsAny(s, "▌▀▚") {
+	if s = letters(m.introScreen()); strings.ContainsAny(s, "▄▖▌▀") {
 		t.Fatal("glass in sixteen colours")
 	}
 }
@@ -63,5 +58,56 @@ func TestWingsBeatTwice(t *testing.T) {
 	}
 	if z := tip(wingsEnd - studioEnd); z > 0.001 || z < -0.001 {
 		t.Fatalf("the emblem is not flat at the end: %.3f", z)
+	}
+}
+
+func letters(cells []icell) string {
+	var b strings.Builder
+	for _, c := range cells {
+		b.WriteRune(c.ch)
+	}
+	return b.String()
+}
+
+// What is sent from picture to picture adds up to the last picture, with no
+// scrolling and no wiping: a terminal does both in a colour of its own.
+func TestIntroSendsOnlyChanges(t *testing.T) {
+	m := New(Options{Lang: "en"})
+	m.w, m.h, m.colors = 90, 30, colorprofile.TrueColor
+	var on []icell
+	for m.frame = studioEnd + 60; m.frame < introFrames; m.frame += 9 {
+		var b strings.Builder
+		now := m.introScreen()
+		on = m.changes(&b, on, now)
+		for i := range now {
+			if !now[i].looksLike(on[i]) {
+				t.Fatalf("frame %d cell %d: %+v, want %+v", m.frame, i, on[i], now[i])
+			}
+		}
+		for _, seq := range strings.Split(b.String(), "\x1b[")[1:] {
+			if end := strings.IndexFunc(seq, unicode.IsLetter); !strings.ContainsRune("mHC", rune(seq[end])) {
+				t.Fatalf("frame %d sends %q", m.frame, seq[:end+1])
+			}
+		}
+	}
+}
+
+// A terminal that is behind gets no more pictures until it answers; one that never answers gets them all.
+func TestIntroWaitsForTheTerminal(t *testing.T) {
+	m := New(Options{Lang: "en"})
+	m.w, m.h = 60, 20
+	for range 4 {
+		if m.introPaint() == nil {
+			t.Fatal("a silent terminal must get every picture")
+		}
+	}
+	m.introMsg(tea.CursorPositionMsg{})
+	if m.introPaint() != nil {
+		t.Fatal("three pictures are not answered yet")
+	}
+	m.introMsg(tea.CursorPositionMsg{})
+	m.introMsg(tea.CursorPositionMsg{})
+	if m.introPaint() == nil {
+		t.Fatal("the terminal has caught up")
 	}
 }

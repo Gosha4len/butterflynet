@@ -74,6 +74,7 @@ type Model struct {
 	colors  colorprofile.Profile // what the terminal can show; the intro asks
 	frame   int
 	started time.Time // when the intro began
+	shot    screenful // what of it is on the screen
 	cur     int
 	mode    string
 
@@ -157,11 +158,10 @@ func (m Model) afterIntro() screen {
 }
 
 func (m Model) tick() tea.Cmd {
-	d := 55 * time.Millisecond
 	if m.scr == scIntro {
-		d = introStep
+		return m.introTick()
 	}
-	return tea.Tick(d, func(time.Time) tea.Msg { return tickMsg{} })
+	return tea.Tick(55*time.Millisecond, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
 func listen(ch chan tea.Msg) tea.Cmd { return func() tea.Msg { return <-ch } }
@@ -199,25 +199,25 @@ func stepStates(steps []app.Step) string {
 }
 
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m.introMsg(msg)
 	switch msg := msg.(type) {
 	case tea.ColorProfileMsg:
 		m.colors = msg.Profile
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 	case tickMsg:
-		m.frame++
-		if m.scr == scIntro { // over a slow line frames are left out: the intro does not get longer
-			if m.started.IsZero() {
-				m.started = time.Now()
+		if m.scr == scIntro {
+			if m.introNext(); m.frame < introFrames {
+				paint := m.introPaint()
+				return m, tea.Batch(paint, m.tick())
 			}
-			m.frame = max(m.frame, int(time.Since(m.started)/introStep))
-		}
-		if m.scr == scIntro && m.frame >= introFrames {
 			m.scr = m.afterIntro()
 			if m.scr == scMenu {
 				m.cur = m.menuCur()
 			}
+			return m, m.tick()
 		}
+		m.frame++
 		return m, m.tick()
 	case checkedMsg:
 		if msg.err != nil {
@@ -663,7 +663,7 @@ func (m Model) View() tea.View {
 	var body string
 	switch m.scr {
 	case scIntro:
-		body = m.viewIntro()
+		// drawn past Bubble Tea, see paint.go
 	case scLang:
 		body = m.viewLang()
 	case scMenu:
@@ -712,7 +712,7 @@ var codeWords = []string{"[youtube]", "[instagram]", "[soundcloud]", "[pinterest
 //  3. the wings break into pollen, part of it flies to the centre and becomes "butterflyNET".
 //
 // Every frame is a pure function of the frame number, so the picture is the same on every run.
-func (m Model) viewIntro() string {
+func (m Model) introScreen() []icell {
 	g := m.introGeom()
 	var cells []icell
 	f := m.frame
@@ -731,16 +731,25 @@ func (m Model) viewIntro() string {
 		cells = append(cells, nameSparks(g, h)...)
 	}
 	hint := m.s("любая клавиша - пропустить", "any key - skip")
-	return g.render(cells) + colNight.escBack() + rgb{105, 100, 130}.esc() + hint + strings.Repeat(" ", max(0, m.w-len([]rune(hint)))) + "\x1b[0m"
+	out := g.grid(cells)
+	if m.h > 1 {
+		for x := range m.w {
+			c := icell{ch: ' ', c: rgb{105, 100, 130}, bg: colNight}
+			if t := []rune(hint); x < len(t) {
+				c.ch = t[x]
+			}
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 const (
-	fps         = 30.0
-	introStep   = 33 * time.Millisecond
-	studioEnd   = 60              // 2 s
-	wingsEnd    = studioEnd + 107 // code, glass, two beats and a turn to us, a wave of colour: 3.6 s
-	finaleEnd   = wingsEnd + 72   // 2.4 s
-	introFrames = finaleEnd + 36  // the name stays a moment, a light runs over it
+	fps         = 60.0
+	studioEnd   = 120             // 2 s
+	wingsEnd    = studioEnd + 214 // code, glass, two beats and a turn to us, a wave of colour: 3.6 s
+	finaleEnd   = wingsEnd + 144  // 2.4 s
+	introFrames = finaleEnd + 72  // the name stays a moment, a light runs over it
 	beatOpen    = 1.45            // by then all of it is glass
 	beatLen     = 0.75
 	productName = "butterflyNET"
@@ -792,8 +801,8 @@ func (m Model) introGeom() introGeom {
 	return introGeom{w: m.w, h: max(m.h-1, 1), ux: ux, uy: uy, top: math.Round((float64(m.h-1) - emTall*uy) / 2), cx: m.w / 2, row: max(m.h/2-1, 0)}
 }
 
-// render puts the cells on the screen; "top" cells win, otherwise the later cell wins.
-func (g introGeom) render(cells []icell) string {
+// grid puts the cells on the screen, row after row; "top" cells win, otherwise the later cell wins.
+func (g introGeom) grid(cells []icell) []icell {
 	grid := make([]icell, g.w*g.h)
 	used := make([]bool, g.w*g.h)
 	place := func(c icell) {
@@ -814,33 +823,19 @@ func (g introGeom) render(cells []icell) string {
 			place(cells[i])
 		}
 	}
-	var b strings.Builder
-	for y := 0; y < g.h; y++ {
-		last := ""
-		for x := 0; x < g.w; x++ {
-			c := grid[y*g.w+x]
-			if !used[y*g.w+x] {
-				c = icell{ch: ' '}
-			}
-			if c.bg == (rgb{}) {
-				c.bg = colNight
-			}
-			st := "\x1b[0m" + c.bg.escBack()
-			if c.ch != ' ' {
-				st += c.c.esc()
-			}
-			if c.bold {
-				st += "\x1b[1m"
-			}
-			if st != last {
-				b.WriteString(st)
-				last = st
-			}
-			b.WriteRune(c.ch)
+	for i := range grid {
+		c := &grid[i]
+		if !used[i] {
+			c.ch = ' '
 		}
-		b.WriteString("\x1b[0m\n")
+		if c.bg == (rgb{}) {
+			c.bg = colNight
+		}
+		if c.ch >= '▀' && c.ch <= '▟' && c.c.near(c.bg) { // one colour: no character is needed
+			c.ch = ' '
+		}
 	}
-	return b.String()
+	return grid
 }
 
 // ---------- 1. the studio ----------
@@ -895,10 +890,10 @@ func (m Model) wingCells(g introGeom, f int) []icell {
 	return append(introPollen(g, f), g.butterfly(wingPose(t), f, m.blocks())...)
 }
 
-// introPollen: specks that leave the wings every other frame and fade out in about 22 frames.
+// introPollen: specks that leave the wings, up to thirty a second, and fade out in 0.7 s.
 func introPollen(g introGeom, f int) []icell {
 	var out []icell
-	for s := max(0, f-22); s <= f; s++ {
+	for s := max(0, f/2-22); s <= f/2; s++ {
 		r := rand.New(rand.NewPCG(uint64(s), 7))
 		if r.Float64() > 0.65 {
 			continue
@@ -911,7 +906,7 @@ func introPollen(g introGeom, f int) []icell {
 		x0 := float64(g.cx) + side*0.85*(8+r.Float64()*26)*sx
 		y0 := g.top + emMiddle*g.uy + (r.Float64()-0.3)*16*sy
 		vx, vy := side*(0.15+r.Float64()*0.3)*sx, (0.1+r.Float64()*0.25)*sy
-		a := float64(f - s)
+		a := float64(f)/2 - float64(s)
 		if life := 1 - a*0.045; life > 0 {
 			out = append(out, icell{x: x0 + vx*a, y: y0 + vy*a, ch: sparkRunes[(s*7)%len(sparkRunes)], c: colSpark.dim(life)})
 		}
@@ -1084,15 +1079,6 @@ func mix(a, c rgb, k float64) rgb {
 func (c rgb) sum() float64      { return c.r + c.g + c.b }
 func (c rgb) dim(k float64) rgb { return rgb{c.r * k, c.g * k, c.b * k} }
 
-// esc is a true-colour escape; Bubble Tea lowers it for terminals with fewer colours.
-func (c rgb) esc() string {
-	return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", int(c.r), int(c.g), int(c.b))
-}
-
-func (c rgb) escBack() string {
-	return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", int(c.r), int(c.g), int(c.b))
-}
-
 // introCode is one row of downloader output; rows scroll left and right in turn.
 func introCode(y, f int) []rune {
 	r := rand.New(rand.NewPCG(uint64(y), 11))
@@ -1101,7 +1087,7 @@ func introCode(y, f int) []rune {
 		fmt.Fprintf(&s, "%s·%d%%·", codeWords[r.IntN(len(codeWords))], r.IntN(100))
 	}
 	src := []rune(s.String())
-	shift := (f / 2) % len(src)
+	shift := (f / 4) % len(src)
 	if y%2 == 0 {
 		shift = len(src) - shift
 	}

@@ -5,11 +5,7 @@ import (
 	_ "embed"
 	"image/jpeg"
 	"math"
-	"os"
-	"runtime"
 	"sync"
-
-	"github.com/charmbracelet/colorprofile"
 )
 
 // The butterfly of the intro is the project's emblem itself, drawn with coloured
@@ -399,19 +395,6 @@ func (s *scene) cell(x, y int) (pts [8][3]float64, far float64) {
 	return pts, far
 }
 
-// The characters a cell can take and which of its 2 x 4 points they fill; bit 0
-// is the top left point, bit 1 the one to the right of it, and so down.
-var (
-	blocksAll = []block{{'▀', 0x0f}, {'▌', 0x55}, {'▘', 0x05}, {'▝', 0x0a}, {'▖', 0x50}, {'▗', 0xa0}, {'▚', 0xa5}, {'▂', 0xc0}, {'▆', 0xfc}}
-	// old consoles have only these in their font
-	blocksOld = []block{{'▀', 0x0f}, {'▌', 0x55}}
-)
-
-type block struct {
-	ch   rune
-	mask uint8
-}
-
 // cell finds the character and its two colours for eight points.
 func cell(pts *[8][3]float64, set []block) (ch rune, fg, bg rgb) {
 	var all [3]float64
@@ -436,6 +419,9 @@ func cell(pts *[8][3]float64, set []block) (ch rune, fg, bg rgb) {
 		gain := 0.0
 		for k := range in {
 			gain += in[k]*in[k]/n + (all[k]-in[k])*(all[k]-in[k])/(8-n)
+		}
+		if b.low && in[0]+in[1]+in[2] < (all[0]+all[1]+all[2])*n/8 {
+			continue // a dark quarter under a light one: the light shows below it as a thread
 		}
 		if gain > best+1e-9 {
 			best, ch = gain, b.ch
@@ -504,16 +490,4 @@ func (g introGeom) butterfly(p pose, f int, set []block) []icell {
 		}
 	}
 	return out
-}
-
-// blocks are the characters this terminal can show. With sixteen colours or
-// fewer there is nothing to draw glass with: the butterfly stays made of code.
-func (m Model) blocks() []block {
-	switch {
-	case m.colors != colorprofile.Unknown && m.colors < colorprofile.ANSI256:
-		return nil
-	case runtime.GOOS == "windows" && os.Getenv("WT_SESSION") == "":
-		return blocksOld
-	}
-	return blocksAll
 }
