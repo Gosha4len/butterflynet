@@ -71,7 +71,7 @@ func TestIntroSkipsToLanguage(t *testing.T) {
 func TestNoLongDash(t *testing.T) {
 	m := New(Options{Lang: "ru", NoAnim: true})
 	m.w, m.h = 100, 30
-	for _, v := range []string{m.viewMenu(), m.viewToken(), m.viewRemove(), m.viewLang()} {
+	for _, v := range []string{m.viewMenu(), m.viewToken(), m.viewRemove(), m.viewLang(), m.viewKey()} {
 		if strings.Contains(v, "\u2014") {
 			t.Fatal("a long dash on screen")
 		}
@@ -189,4 +189,33 @@ func TestKeepScreen(t *testing.T) {
 		}
 	}
 	t.Log("\n" + start().viewKeep())
+}
+
+func TestAppKeyScreen(t *testing.T) {
+	m := New(Options{Lang: "ru", NoAnim: true})
+	m.mode = "bigfiles"
+	next, _ := m.afterChecks()
+	m = next.(Model)
+	m = press(m, "a", "enter")
+	if m.scr != scKey || m.inputErr == "" || m.keyID != "" {
+		t.Fatalf("letters taken as api_id: %+v", m.inputErr)
+	}
+	m = press(m, "backspace", "1", "2", "3", "enter")
+	if m.keyID != "123" || m.inputErr != "" {
+		t.Fatalf("api_id %q, %q", m.keyID, m.inputErr)
+	}
+	m = press(m, "f", "0", "enter")
+	if m.checking || m.inputErr == "" {
+		t.Fatal("a short api_hash went to Telegram")
+	}
+	if v := m.viewKey(); strings.Contains(v, "f0") || !strings.Contains(v, "••") {
+		t.Fatal("api_hash is not hidden")
+	}
+	m = press(m, "esc")
+	if m.scr != scKey || string(m.input) != "123" {
+		t.Fatal("Esc must go back to api_id")
+	}
+	if m = press(m, "esc"); m.scr != scMenu {
+		t.Fatal("Esc must leave")
+	}
 }

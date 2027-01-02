@@ -21,6 +21,7 @@ import (
 	"github.com/Gosha4len/butterflynet/internal/service"
 	"github.com/Gosha4len/butterflynet/internal/setup"
 	"github.com/Gosha4len/butterflynet/internal/tools"
+	"github.com/Gosha4len/butterflynet/internal/whole"
 )
 
 // Version is set at build time: -ldflags "-X github.com/Gosha4len/butterflynet/internal/app.Version=v1.0.0".
@@ -364,6 +365,18 @@ func ChangeToken(l config.Layout, token string) error {
 	return service.Install(l)
 }
 
+// SetAppKey saves the app key for whole big files and restarts the bot.
+func SetAppKey(l config.Layout, k config.AppKey) error {
+	if err := config.WriteAppKey(l.KeyFile(), k); err != nil {
+		return err
+	}
+	whole.Forget(l.State)
+	if err := service.Own(l); err != nil {
+		return err
+	}
+	return service.Install(l)
+}
+
 func RemoveSteps() []Step {
 	return []Step{
 		{ID: "stop", RU: "Остановить бота и убрать автозапуск", EN: "Stop the bot and remove autostart"},
@@ -429,6 +442,11 @@ func Doctor(ctx context.Context, l config.Layout) ([]Check, string) {
 		add("Токен", "Token", false, err.Error())
 	} else {
 		add("Токен", "Token", true, "@"+me.Username)
+	}
+	if _, err := config.ReadAppKey(l.KeyFile()); err == nil {
+		add("Большие файлы", "Big files", true, "2000 MB")
+	} else {
+		add("Большие файлы", "Big files", errors.Is(err, os.ErrNotExist), "50 MB + ✂️")
 	}
 	add("Связь с Telegram и GitHub", "Connection to Telegram and GitHub", CheckNet(ctx) == nil, "")
 	return out, service.Logs(l, 15)

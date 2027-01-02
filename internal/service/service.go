@@ -130,6 +130,10 @@ func nameservers() []string {
 // cannot get new rights and sees the system read-only.
 func Unit(l config.Layout) string {
 	allow := append([]string{"localhost"}, nameservers()...)
+	appKey := "" // systemd не запустит службу, если назвать файл, которого нет
+	if _, err := os.Stat(l.KeyFile()); err == nil {
+		appKey = "LoadCredential=" + filepath.Base(l.KeyFile()) + ":" + l.KeyFile() + "\n"
+	}
 	return `[Unit]
 Description=butterflyNET - Telegram downloader bot
 After=network-online.target
@@ -144,8 +148,7 @@ Environment=BUTTERFLYNET_APP=` + l.App + `
 Environment=HOME=` + l.Cache + `
 Environment=XDG_CACHE_HOME=` + l.Cache + `
 Environment=DENO_DIR=` + filepath.Join(l.Cache, "deno") + `
-LoadCredential=token:` + l.TokenFile() + `
-StateDirectory=butterflynet
+LoadCredential=token:` + l.TokenFile() + "\n" + appKey + `StateDirectory=butterflynet
 CacheDirectory=butterflynet
 Restart=always
 RestartSec=10

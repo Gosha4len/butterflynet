@@ -87,6 +87,8 @@ Everyone is answered in their own language, English or Russian. To change it: `/
 
 Up to 50 MB in one file, that is Telegram's limit. The size is right on the buttons. Anything bigger is marked with ✂️: the bot cuts the video and sends it in parts, with no quality loss. Up to 20 parts, about 1 GB.
 
+It can also send up to 2000 MB as one file. That needs a free Telegram app key: run the installer, choose Big files and follow the steps. If one file does not work out, the bot sends it in parts.
+
 </details>
 
 <details>

@@ -12,6 +12,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/Gosha4len/butterflynet/internal/whole"
 )
 
 // Большие файлы. Telegram берёт от бота до 50 МБ, поэтому видео и звук больше этого бот режет
@@ -61,7 +65,7 @@ func audioSize(formats []ytFormat, dur float64) int64 {
 func fitChoices(ctx context.Context, all []Choice, limit int64) []Choice {
 	var ok []Choice
 	for _, c := range all {
-		if partsOf(c.Size, limit) <= maxParts {
+		if c.Size <= limit || c.Size <= whole.Max && partsOf(c.Size, limit) <= maxParts {
 			ok = append(ok, c)
 		}
 	}
@@ -108,6 +112,16 @@ func (b *Bot) sendBig(ctx context.Context, chat, status int64, items []Item, kb 
 			rest = append(rest, it)
 			continue
 		}
+		if b.whole != nil && chat > 0 && size <= whole.Max {
+			err := b.sendWhole(ctx, chat, status, it, kb)
+			if err == nil {
+				continue
+			}
+			if ctx.Err() != nil {
+				return nil, skipped, ctx.Err()
+			}
+			log.Printf("whole file: %v", err) // не вышло целиком - пришлём частями
+		}
 		name := truncRunes(it.Title, 60)
 		if partsOf(size, b.cfg.Limit) > maxParts {
 			skipped = append(skipped, fmt.Sprintf(T(ctx, "%s: %.0f МБ, это слишком много даже частями. Кинь ссылку ещё раз и выбери качество ниже.",
@@ -134,6 +148,76 @@ func (b *Bot) sendBig(ctx context.Context, chat, status int64, items []Item, kb 
 		}
 	}
 	return rest, skipped, nil
+}
+
+type wholeSender interface {
+	Send(ctx context.Context, user int64, f whole.File, kb [][]whole.Button, progress func(done, total int64)) (int64, error)
+}
+
+// oneFile: сколько байт бот отдаст одним файлом.
+func (b *Bot) oneFile() int64 {
+	if b.whole != nil {
+		return max(b.cfg.Limit, whole.Max)
+	}
+	return b.cfg.Limit
+}
+
+func (b *Bot) sendWhole(ctx context.Context, chat, status int64, it Item, kb *Keyboard) error {
+	f := whole.File{Path: it.Path, Kind: it.Kind, Thumb: it.Thumb, Caption: truncRunes(it.Caption, 1000),
+		Duration: it.Duration, Width: it.Width, Height: it.Height}
+	var under [][]whole.Button
+	switch it.Kind {
+	case "audio":
+		f.Title, f.Performer = truncRunes(it.Title, 64), truncRunes(it.Performer, 64)
+	case "video":
+	default:
+		f.Kind = "file"
+	}
+	if k := b.sentKB(ctx, it); k != nil && f.Kind != "file" {
+		for _, r := range k.Rows {
+			var row []whole.Button
+			for _, x := range r {
+				row = append(row, whole.Button{Text: x.Text, Data: x.Data})
+			}
+			under = append(under, row)
+		}
+	}
+	say := func(pct int64) {
+		b.tg.Edit(ctx, chat, status, fmt.Sprintf(T(ctx, "📤 Отправляю одним файлом: %d%%", "📤 Sending as one file: %d%%"), pct), kb)
+	}
+	say(0)
+	// куски уходят по нескольку сразу, а ход показываем не чаще раза в 4 секунды и не тормозим отправку
+	var done, total atomic.Int64
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		tick := time.NewTicker(4 * time.Second)
+		defer tick.Stop()
+		last := int64(0)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				if t := total.Load(); t > 0 {
+					if pct := min(done.Load()*100/t, 99); pct > last {
+						last = pct
+						say(pct)
+					}
+				}
+			}
+		}
+	}()
+	msg, err := b.whole.Send(ctx, chat, f, under, func(d, t int64) { done.Store(d); total.Store(t) })
+	close(stop)
+	<-stopped
+	if err != nil {
+		return err
+	}
+	if f.Kind != "file" {
+		b.keep(chat, msg, it.Path)
+	}
+	return nil
 }
 
 // split режет файл на части не больше лимита, не пережимая. Картинка местами «тяжелее», поэтому делить

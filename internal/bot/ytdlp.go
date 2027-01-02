@@ -376,7 +376,7 @@ func (b *Bot) probe(ctx context.Context, link string) (*Probe, error) {
 		if err := json.Unmarshal(out.Bytes(), &info); err != nil {
 			return nil, fmt.Errorf("yt-dlp answer: %w", err)
 		}
-		return makeProbe(ctx, link, &info, b.cfg.MaxP, b.cfg.Limit), nil
+		return makeProbe(ctx, link, &info, b.cfg.MaxP, b.oneFile()), nil
 	}
 	if len(insta) > 0 { // yt-dlp упёрся (Инста часто просит войти), видео есть на странице поста
 		return instaProbe(ctx, link, insta, owner, b.cfg.MaxItems), nil

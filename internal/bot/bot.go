@@ -22,6 +22,7 @@ import (
 
 	"github.com/Gosha4len/butterflynet/internal/config"
 	"github.com/Gosha4len/butterflynet/internal/tools"
+	"github.com/Gosha4len/butterflynet/internal/whole"
 )
 
 const (
@@ -55,6 +56,7 @@ type Bot struct {
 	cfg     *Config
 	tg      *TG
 	layout  config.Layout
+	whole   wholeSender // nil, если ключа приложения нет: тогда большие файлы идут частями
 	sem     chan struct{}
 	mu      sync.Mutex
 	pending map[string]pending
@@ -151,11 +153,18 @@ func Run(ctx context.Context, l config.Layout) error {
 	}
 	b := &Bot{cfg: cfg, tg: NewTG(api, token), layout: l, sem: make(chan struct{}, cfg.MaxJobs),
 		pending: map[string]pending{}, edits: map[int64]*edit{}, settings: s, wait: map[int64]string{}, jobs: map[string]context.CancelFunc{}}
+	if api == DefaultAPI {
+		if k, err := config.ReadAppKey(l.KeyFile()); err == nil {
+			b.whole = whole.New(k, token, l.State)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			log.Printf("app key: %v", err)
+		}
+	}
 	b.setCommands(ctx)
 	b.loadRelease()
 	go b.autoUpdate(ctx)
 	go b.sweepLoop(ctx)
-	log.Printf("butterflyNET started: access %s, %d in the list, limit %d MB, yt-dlp %s", s.Access, len(s.People), cfg.Limit>>20, cfg.YtDlp)
+	log.Printf("butterflyNET started: access %s, %d in the list, limit %d MB, yt-dlp %s", s.Access, len(s.People), b.oneFile()>>20, cfg.YtDlp)
 	b.run(ctx)
 	log.Print("stopped")
 	return nil

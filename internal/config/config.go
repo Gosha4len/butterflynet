@@ -8,6 +8,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -37,6 +38,7 @@ type Layout struct {
 // (on Linux the bot runs as a throwaway user that can write only there).
 func (l Layout) Bin() string          { return filepath.Join(l.State, "tools") }
 func (l Layout) TokenFile() string    { return filepath.Join(l.Etc, "token") }
+func (l Layout) KeyFile() string      { return filepath.Join(l.Etc, "appkey") } // может не быть
 func (l Layout) SettingsFile() string { return filepath.Join(l.State, "settings.json") }
 func (l Layout) Exe() string {
 	name := "butterflynet"
@@ -278,6 +280,43 @@ func WriteToken(path, token string) error {
 		return err
 	}
 	return os.WriteFile(path, []byte(token+"\n"), 0o600)
+}
+
+// AppKey - ключ приложения с my.telegram.org. С ним бот шлёт файлы до 2000 МБ целиком, без него частями.
+type AppKey struct {
+	ID   int
+	Hash string
+}
+
+// ParseAppKey: номер приложения (цифры) и api_hash (32 знака 0-9a-f).
+func ParseAppKey(id, hash string) (AppKey, bool) {
+	n, err := strconv.ParseInt(strings.TrimSpace(id), 10, 32)
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	raw, herr := hex.DecodeString(hash)
+	if err != nil || n <= 0 || herr != nil || len(raw) != 16 {
+		return AppKey{}, false
+	}
+	return AppKey{int(n), hash}, true
+}
+
+func ReadAppKey(path string) (AppKey, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return AppKey{}, err
+	}
+	id, hash, _ := strings.Cut(strings.TrimSpace(string(data)), ":")
+	k, ok := ParseAppKey(id, hash)
+	if !ok {
+		return AppKey{}, errors.New("the app key file is damaged")
+	}
+	return k, nil
+}
+
+func WriteAppKey(path string, k AppKey) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(strconv.Itoa(k.ID)+":"+k.Hash+"\n"), 0o600)
 }
 
 // LooksLikeToken: 123456789:AA... (digits, colon, 30+ url-safe chars).

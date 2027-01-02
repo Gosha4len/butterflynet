@@ -4,6 +4,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -21,6 +22,7 @@ import (
 	"github.com/Gosha4len/butterflynet/internal/config"
 	"github.com/Gosha4len/butterflynet/internal/service"
 	"github.com/Gosha4len/butterflynet/internal/setup"
+	"github.com/Gosha4len/butterflynet/internal/whole"
 )
 
 type screen int
@@ -41,6 +43,7 @@ const (
 	scResult
 	scDoctor
 	scRemove
+	scKey
 )
 
 type Options struct {
@@ -61,6 +64,7 @@ var menuItems = []item{
 	{"update", "Обновить", "Update", "свежие yt-dlp, deno, ffmpeg и эта программа, настройки остаются", "fresh yt-dlp, deno, ffmpeg and this program, settings stay"},
 	{"restart", "Перезапустить бота", "Restart the bot", "если бот завис или не отвечает, ничего не меняя", "if the bot hangs or does not answer, changing nothing"},
 	{"token", "Сменить токен", "Change the token", "если токен попал не туда или бот новый", "if the token leaked or the bot is new"},
+	{"bigfiles", "Большие файлы", "Big files", "присылать до 2000 МБ одним файлом, а не частями", "send up to 2000 MB as one file, not in parts"},
 	{"doctor", "Диагностика", "Diagnostics", "посмотреть, что не так, ничего не меняя", "see what is wrong, changing nothing"},
 	{"remove", "Удалить", "Remove", "убрать butterflyNET с этого компьютера", "take butterflyNET off this computer"},
 }
@@ -87,6 +91,8 @@ type Model struct {
 	inputErr string
 	checking bool
 	token    string
+	keyID    string // app_id, пока ждём api_hash
+	appKey   config.AppKey
 	bot      *setup.BotInfo
 	owner    *setup.Person
 	cancel   context.CancelFunc
@@ -107,6 +113,10 @@ type tickMsg struct{}
 type checkedMsg struct{ err error }
 type tokenMsg struct {
 	bot *setup.BotInfo
+	err error
+}
+type keyMsg struct {
+	key config.AppKey
 	err error
 }
 type ownerMsg struct {
@@ -245,6 +255,22 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.startRun()
 		}
 		return m.waitOwner()
+	case keyMsg:
+		m.checking = false
+		if msg.err != nil {
+			m.keyID, m.input = "", nil
+			switch {
+			case errors.Is(msg.err, whole.ErrKey):
+				m.inputErr = m.s("Telegram не знает такой ключ. Скопируй оба значения ещё раз, начни с api_id.", "Telegram does not know this key. Copy both values again, start with api_id.")
+			case errors.Is(msg.err, whole.ErrConnect):
+				m.inputErr = m.s("Не вышло соединиться с Telegram. Попробуй ещё раз: начни с api_id.", "Could not connect to Telegram. Try again: start with api_id.")
+			default:
+				m.inputErr = msg.err.Error()
+			}
+			return m, nil
+		}
+		m.appKey, m.keyID, m.input, m.inputErr = msg.key, "", nil, ""
+		return m.startRun()
 	case ownerMsg:
 		if msg.err != nil {
 			if msg.err != context.Canceled {
@@ -278,7 +304,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.scr == scPeople {
 			m.input = append(m.input, []rune(strings.TrimSpace(msg.Content))...)
 			m.inputErr = ""
-		} else if m.scr == scToken && !m.checking {
+		} else if (m.scr == scToken || m.scr == scKey) && !m.checking {
 			m.input = append(m.input, []rune(strings.TrimSpace(msg.Content))...)
 			m.inputErr = ""
 		}
@@ -371,6 +397,55 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 					}
 				}
 				m.inputErr = ""
+			}
+		}
+	case scKey:
+		if m.checking {
+			return m, nil
+		}
+		switch key {
+		case "esc":
+			if m.keyID != "" {
+				m.keyID, m.input, m.inputErr = "", []rune(m.keyID), ""
+			} else {
+				m.scr, m.input, m.inputErr = scMenu, nil, ""
+			}
+		case "enter":
+			v := strings.TrimSpace(string(m.input))
+			if m.keyID == "" {
+				if _, ok := config.ParseAppKey(v, strings.Repeat("0", 32)); !ok {
+					m.inputErr = m.s("api_id это только цифры, например 1234567.", "api_id is digits only, like 1234567.")
+					return m, nil
+				}
+				m.keyID, m.input, m.inputErr = v, nil, ""
+				return m, nil
+			}
+			k, ok := config.ParseAppKey(m.keyID, v)
+			if !ok {
+				m.inputErr = m.s("api_hash это 32 знака: цифры и буквы от a до f.", "api_hash is 32 characters: digits and letters a to f.")
+				return m, nil
+			}
+			m.checking, m.inputErr = true, ""
+			l := m.layout
+			return m, func() tea.Msg {
+				token, err := config.ReadToken(l.TokenFile())
+				if err == nil {
+					err = whole.Check(context.Background(), k, token)
+				}
+				return keyMsg{k, err}
+			}
+		case "backspace":
+			if len(m.input) > 0 {
+				m.input = m.input[:len(m.input)-1]
+			}
+		case "ctrl+u":
+			m.input = nil
+		default:
+			for _, r := range k.Text {
+				if unicode.IsPrint(r) && !unicode.IsSpace(r) {
+					m.input = append(m.input, r)
+					m.inputErr = ""
+				}
 			}
 		}
 	case scOwner:
@@ -556,7 +631,7 @@ func (m Model) choose(id string) (tea.Model, tea.Cmd) {
 		if id == "install" && app.Installed(m.layout) {
 			service.Stop() // the running bot would take the /start meant for the installer
 		}
-		if (id == "update" || id == "token" || id == "restart") && !app.Installed(m.layout) {
+		if (id == "update" || id == "token" || id == "restart" || id == "bigfiles") && !app.Installed(m.layout) {
 			return checkedMsg{fmt.Errorf("%s", m.s("butterflyNET здесь ещё не установлен, выбери «Установить».", "butterflyNET is not installed here yet, choose Install."))}
 		}
 		return checkedMsg{app.CheckNet(context.Background())}
@@ -567,6 +642,8 @@ func (m Model) afterChecks() (tea.Model, tea.Cmd) {
 	switch m.mode {
 	case "update", "restart":
 		return m.startRun()
+	case "bigfiles":
+		m.scr, m.keyID, m.input, m.inputErr = scKey, "", nil, ""
 	default: // install, token
 		m.scr, m.input, m.inputErr = scToken, nil, ""
 	}
@@ -619,6 +696,20 @@ func (m Model) startRun() (tea.Model, tea.Cmd) {
 				st = app.Failed
 			}
 			emit(app.Event{Index: 0, Step: app.Step{RU: m.steps[0].RU, EN: m.steps[0].EN, State: st}})
+			return err
+		}
+	case "bigfiles":
+		m.steps = []app.Step{{ID: "key", RU: "Ключ и перезапуск бота", EN: "The key and bot restart"}}
+		step, k := m.steps[0], m.appKey
+		work = func() error {
+			step.State = app.Running
+			emit(app.Event{Index: 0, Step: step})
+			err := app.SetAppKey(l, k)
+			step.State = app.Done
+			if err != nil {
+				step.State = app.Failed
+			}
+			emit(app.Event{Index: 0, Step: step})
 			return err
 		}
 	case "remove":
@@ -702,6 +793,8 @@ func (m Model) View() tea.View {
 		body = m.viewDoctor()
 	case scRemove:
 		body = m.viewRemove()
+	case scKey:
+		body = m.viewKey()
 	}
 	v := tea.NewView(body)
 	v.AltScreen = true
@@ -1232,6 +1325,43 @@ func (m Model) viewToken() string {
 	return stBox.Render(b.String())
 }
 
+func (m Model) viewKey() string {
+	var b strings.Builder
+	b.WriteString(m.header() + "\n\n")
+	b.WriteString(stTitle.Render(m.s("Большие файлы одним куском", "Big files in one piece")) + "\n\n")
+	b.WriteString(m.s("Сейчас Telegram берёт от бота до 50 МБ, остальное бот режет на части.\nС ключом приложения он пришлёт до 2000 МБ одним файлом. Ключ бесплатный:",
+		"Now Telegram takes up to 50 MB from the bot, the rest comes in parts.\nWith an app key it sends up to 2000 MB as one file. The key is free:") + "\n\n")
+	for i, s := range []string{
+		m.s("Открой сайт Telegram и войди по своему номеру:", "Open the Telegram site and log in with your number:") + "\n     " + link("https://my.telegram.org/apps"),
+		m.s("Название любое латиницей, например mydownloader, платформа Desktop.", "Any title in Latin letters, like mydownloader, platform Desktop."),
+		m.s("Сайт покажет App api_id и App api_hash. Скопируй их сюда по очереди.", "The site shows App api_id and App api_hash. Copy them here one by one."),
+	} {
+		fmt.Fprintf(&b, "  %s %s\n", stSel.Render(fmt.Sprintf("%d.", i+1)), s)
+	}
+	b.WriteString("\n")
+	typed := string(m.input)
+	if m.keyID == "" {
+		b.WriteString(m.s("Вставь api_id (цифры):", "Paste api_id (digits):") + "\n")
+	} else {
+		b.WriteString(stOK.Render("✓ ") + "api_id " + m.keyID + "\n" + m.s("Вставь api_hash (32 знака):", "Paste api_hash (32 characters):") + "\n")
+		typed = strings.Repeat("•", min(len(m.input), 40))
+	}
+	b.WriteString("  " + stSel.Render("› ") + typed)
+	if !m.checking && m.frame%16 < 8 {
+		b.WriteString(stSel.Render("▌"))
+	}
+	b.WriteString("\n")
+	switch {
+	case m.checking:
+		b.WriteString("\n" + m.spin() + " " + m.s("Проверяю ключ у Telegram…", "Checking the key with Telegram…") + "\n")
+	case m.inputErr != "":
+		b.WriteString("\n" + stBad.Render("✗ ") + m.inputErr + "\n")
+	}
+	b.WriteString("\n" + stDim.Render(m.s("Ключ хранится только на этом компьютере, никому его не показывай.", "The key is kept only on this computer, never show it to anyone.")))
+	b.WriteString("\n" + stDim.Render(m.s("Enter - дальше · Esc - назад · Ctrl+U - стереть", "Enter - continue · Esc - back · Ctrl+U - clear")))
+	return stBox.Render(b.String())
+}
+
 // maskToken shows the bot number and hides the secret part.
 func maskToken(t string) string {
 	id, rest, ok := strings.Cut(t, ":")
@@ -1487,6 +1617,8 @@ func (m Model) viewResult() string {
 			b.WriteString(stOK.Render(m.s("Бот перезапущен.", "The bot restarted.")) + "\n\n")
 		case "token":
 			b.WriteString(stOK.Render(m.s("Токен заменён, бот перезапущен.", "The token is replaced, the bot restarted.")) + "\n\n")
+		case "bigfiles":
+			b.WriteString(stOK.Render(m.s("Готово: до 2000 МБ приходит одним файлом.", "Done: up to 2000 MB comes as one file.")) + "\n\n")
 		case "remove":
 			b.WriteString(stOK.Render(m.s("butterflyNET удалён с этого компьютера.", "butterflyNET is removed from this computer.")) + "\n\n")
 		}
