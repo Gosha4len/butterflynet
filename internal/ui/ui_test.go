@@ -28,6 +28,16 @@ func press(m Model, keys ...string) Model {
 	return m
 }
 
+// Enter in the language window takes the language the intro spoke.
+func TestLanguageCursorFollowsTheSystem(t *testing.T) {
+	for _, lang := range []string{"ru", "en"} {
+		m := press(New(Options{Lang: lang, AskLang: true}), "x")
+		if m = press(m, "enter"); m.lang != lang {
+			t.Errorf("%s became %s", lang, m.lang)
+		}
+	}
+}
+
 func TestIntroSkipsToLanguage(t *testing.T) {
 	m := New(Options{Lang: "ru", AskLang: true})
 	m = press(m, "x")

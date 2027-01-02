@@ -14,7 +14,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"syscall"
 
 	tea "charm.land/bubbletea/v2"
@@ -39,7 +38,7 @@ func main() {
 			return
 		}
 	}
-	o := ui.Options{Lang: systemLang(), AskLang: true}
+	o := ui.Options{Lang: pickLang(), AskLang: true}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--lang":
@@ -51,9 +50,7 @@ func main() {
 			o.NoAnim = true
 		}
 	}
-	if o.Lang != "en" {
-		o.Lang = "ru"
-	}
+	o.Lang = known(o.Lang)
 	p := tea.NewProgram(ui.New(o))
 	m, err := p.Run()
 	if err != nil {
@@ -63,18 +60,6 @@ func main() {
 	if mm, ok := m.(ui.Model); ok && mm.Failed() {
 		os.Exit(1)
 	}
-}
-
-func systemLang() string {
-	for _, k := range []string{"BUTTERFLYNET_LANG", "LC_ALL", "LC_MESSAGES", "LANG"} {
-		if v := os.Getenv(k); v != "" {
-			if strings.HasPrefix(strings.ToLower(v), "ru") {
-				return "ru"
-			}
-			return "en"
-		}
-	}
-	return "ru"
 }
 
 func runBot(args []string) int {

@@ -129,10 +129,7 @@ func New(o Options) Model {
 		m.instVer = app.InstalledVersion(l)
 	}
 	if o.NoAnim {
-		m.scr = m.afterIntro()
-		if m.scr == scMenu {
-			m.cur = m.menuCur()
-		}
+		m.leaveIntro()
 	}
 	return m
 }
@@ -148,6 +145,17 @@ func (m Model) menuCur() int {
 // newVersion: this installer is newer than the installed program (the command always fetches the latest).
 func (m Model) newVersion() bool {
 	return m.instVer != "" && bot.Newer(app.Version, m.instVer)
+}
+
+// leaveIntro opens what comes after the intro, with the cursor where Enter is right.
+func (m *Model) leaveIntro() {
+	m.scr, m.cur = m.afterIntro(), m.menuCur()
+	if m.scr == scLang {
+		m.cur = 0
+		if m.lang == "en" {
+			m.cur = 1
+		}
+	}
 }
 
 func (m Model) afterIntro() screen {
@@ -211,10 +219,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				paint := m.introPaint()
 				return m, tea.Batch(paint, m.tick())
 			}
-			m.scr = m.afterIntro()
-			if m.scr == scMenu {
-				m.cur = m.menuCur()
-			}
+			m.leaveIntro()
 			return m, m.tick()
 		}
 		m.frame++
@@ -298,10 +303,7 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	switch m.scr {
 	case scIntro:
-		m.scr = m.afterIntro()
-		if m.scr == scMenu {
-			m.cur = m.menuCur()
-		}
+		m.leaveIntro()
 	case scLang:
 		switch key {
 		case "up", "down", "k", "j", "tab":
