@@ -629,6 +629,14 @@ func (m Model) startRun() (tea.Model, tea.Cmd) {
 	return m, listen(ch)
 }
 
+// Contact is printed once the full screen is gone: after an installation, or when something failed.
+func (m Model) Contact() string {
+	if m.scr != scResult || m.err == nil && m.mode != "install" {
+		return ""
+	}
+	return m.s("Нашёл ошибку, есть идея или вопрос?", "Found a fault, have an idea or a question?") + "\n  " + config.Mail + "\n  " + config.Issues + "\n"
+}
+
 // Failed tells main whether to exit with an error code.
 func (m Model) Failed() bool { return m.err != nil }
 

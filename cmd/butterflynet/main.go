@@ -57,8 +57,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if mm, ok := m.(ui.Model); ok && mm.Failed() {
-		os.Exit(1)
+	if mm, ok := m.(ui.Model); ok {
+		if c := mm.Contact(); c != "" {
+			fmt.Print("\n" + c)
+		}
+		if mm.Failed() {
+			os.Exit(1)
+		}
 	}
 }
 

@@ -18,6 +18,12 @@ import (
 	"time"
 )
 
+// Where people write: a question or something private, a fault or an idea.
+const (
+	Mail   = "net@gosha4len.com"
+	Issues = "https://github.com/Gosha4len/butterflynet/issues"
+)
+
 // Layout says where things are for one install.
 type Layout struct {
 	System bool   // Linux: system-wide install (systemd)

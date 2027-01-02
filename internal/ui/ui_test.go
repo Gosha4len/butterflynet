@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -26,6 +27,20 @@ func press(m Model, keys ...string) Model {
 		m = nm.(Model)
 	}
 	return m
+}
+
+// Where to write is said after an installation or a failure, not after a removal.
+func TestContact(t *testing.T) {
+	m := New(Options{Lang: "ru", NoAnim: true})
+	m.scr = scResult
+	for mode, want := range map[string]bool{"install": true, "update": false, "remove": false} {
+		if m.mode = mode; (m.Contact() != "") != want {
+			t.Errorf("%s: %q", mode, m.Contact())
+		}
+	}
+	if m.err = errors.New("x"); m.Contact() == "" {
+		t.Error("nothing said after a failure")
+	}
 }
 
 // Enter in the language window takes the language the intro spoke.

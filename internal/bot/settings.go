@@ -89,6 +89,7 @@ func (b *Bot) settingsMenu(ctx context.Context) (string, *Keyboard) {
 		{btn(T(ctx, "👥 Кто пользуется", "👥 Who may use it"), "set:people"), btn(T(ctx, "🎞 Качество", "🎞 Quality"), "set:q")},
 		{btn(T(ctx, "🔗 Сменить @адрес", "🔗 Change @address"), "set:user")},
 		{btn(T(ctx, "🗂 Хранение файлов", "🗂 Keeping files"), "set:keep")},
+		{btn(T(ctx, "💬 Связь с автором", "💬 Contact the author"), "set:author")},
 		{btn(T(ctx, "✖️ Закрыть", "✖️ Close"), "set:close")},
 	}}
 	return text, kb
@@ -134,6 +135,12 @@ func (b *Bot) settingsButton(ctx context.Context, cq *CallbackQuery, args []stri
 		b.setWait(chat, "name")
 		b.tg.Edit(ctx, chat, msg, T(ctx, "Пришли новое имя бота (до 64 знаков). Его видно в списке чатов.",
 			"Send the new bot name (up to 64 characters). It shows in the chat list."), &Keyboard{Rows: [][]Button{backRow(ctx)}})
+	case "author":
+		b.setWait(chat, "")
+		b.tg.Edit(ctx, chat, msg, fmt.Sprintf(T(ctx,
+			"<b>💬 Связь с автором</b>\n\nНашёл ошибку, есть идея или вопрос? Напиши на почту, её можно скопировать касанием:\n<code>%s</code>\n\nИли открой GitHub, там твоё сообщение увидят все.\n\nТокен бота не присылай никому, он для этого не нужен.",
+			"<b>💬 Contact the author</b>\n\nFound a fault, have an idea or a question? Write to this address, a tap copies it:\n<code>%s</code>\n\nOr open GitHub, everybody can see your message there.\n\nNever send the bot token to anyone, it is not needed for this."), config.Mail),
+			&Keyboard{Rows: [][]Button{{{Text: T(ctx, "🐞 Ошибка или идея на GitHub", "🐞 A fault or an idea on GitHub"), URL: config.Issues + "/new"}}, backRow(ctx)}})
 	case "desc":
 		b.setWait(chat, "desc")
 		b.tg.Edit(ctx, chat, msg, T(ctx, "Пришли описание (до 120 знаков). Его видно в профиле бота и в пустом чате с ним.\nЧтобы убрать, пришли «-».",

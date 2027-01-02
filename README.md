@@ -147,6 +147,10 @@ scripts/release.sh vX.Y.Z
 
 </details>
 
+## Связь
+
+Нашёл ошибку, есть идея или вопрос? Напиши на [net@gosha4len.com](mailto:net@gosha4len.com) или открой [Issues](https://github.com/Gosha4len/butterflynet/issues), их видят все. Токен бота никому не присылай. Если нашёл дыру в безопасности, сначала напиши на почту.
+
 ---
 
 Только для личного использования и тестирования : )
